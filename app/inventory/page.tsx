@@ -1241,12 +1241,14 @@ export default function InventoryMonitoringPage() {
     }
   };
 
-  const processedItems = useMemo(() => {
-    const filtered = items.filter((item) => {
-      if (selectedStore !== "All Stores" && item.store.toLowerCase().trim() !== selectedStore.toLowerCase().trim()) {
-        return false;
-      }
+  const storeScopedItems = useMemo(() => {
+    if (selectedStore === "All Stores") return items;
+    const target = selectedStore.toLowerCase().trim();
+    return items.filter((item) => item.store.toLowerCase().trim() === target);
+  }, [items, selectedStore]);
 
+  const processedItems = useMemo(() => {
+    const filtered = storeScopedItems.filter((item) => {
       const q = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
@@ -1296,11 +1298,11 @@ export default function InventoryMonitoringPage() {
         ? (valA ?? 0) - (typeof valB === "number" ? valB : 0)
         : (typeof valB === "number" ? valB : 0) - (valA ?? 0);
     });
-  }, [items, selectedStore, searchQuery, filterStockStatus, sortKey, sortDirection]);
+  }, [storeScopedItems, searchQuery, filterStockStatus, sortKey, sortDirection]);
 
   const alertItems = useMemo(() => {
-    return items.filter((i) => i.current_stock <= i.safety_stock);
-  }, [items]);
+    return storeScopedItems.filter((i) => i.current_stock <= i.safety_stock);
+  }, [storeScopedItems]);
 
   const totalItems = processedItems.length;
   const totalPages = Math.ceil(totalItems / pageSize) || 1;
@@ -1310,17 +1312,17 @@ export default function InventoryMonitoringPage() {
   }, [processedItems, startIndex, pageSize]);
 
   const stats = useMemo(() => {
-    const totalIn = items.reduce((acc, curr) => acc + curr.initial_stock, 0);
-    const totalOut = items.reduce((acc, curr) => acc + curr.total_out, 0);
-    const totalPulledOut = items.reduce((acc, curr) => acc + curr.total_pulled_out, 0);
-    const totalAvailable = items.reduce((acc, curr) => acc + curr.current_stock, 0);
-    const lowStockCount = items.filter(
+    const totalIn = storeScopedItems.reduce((acc, curr) => acc + curr.initial_stock, 0);
+    const totalOut = storeScopedItems.reduce((acc, curr) => acc + curr.total_out, 0);
+    const totalPulledOut = storeScopedItems.reduce((acc, curr) => acc + curr.total_pulled_out, 0);
+    const totalAvailable = storeScopedItems.reduce((acc, curr) => acc + curr.current_stock, 0);
+    const lowStockCount = storeScopedItems.filter(
       (i) => i.current_stock > 0 && i.current_stock <= i.safety_stock
     ).length;
-    const outOfStockCount = items.filter((i) => i.current_stock <= 0).length;
+    const outOfStockCount = storeScopedItems.filter((i) => i.current_stock <= 0).length;
 
     return { totalIn, totalOut, totalPulledOut, totalAvailable, lowStockCount, outOfStockCount };
-  }, [items]);
+  }, [storeScopedItems]);
 
   const renderCellContent = (colId: ColumnKey, item: StoreInventoryItem) => {
     const isOut = item.current_stock <= 0;
