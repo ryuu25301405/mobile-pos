@@ -26,6 +26,8 @@ const STORES = [
   "Landmark Trinoma",
 ];
 
+const PRICE_STATUS_OPTIONS = ["Regular Price", "Markdown"] as const;
+
 interface StoreInventoryItem {
   id: string;
   store: string;
@@ -44,6 +46,7 @@ interface DraftLineItem {
   description: string;
   size: string;
   color: string;
+  price_status: string;
   current_stock: number;
   requested_qty: number;
 }
@@ -64,6 +67,7 @@ export default function ReplenishmentFormPage() {
   const [selectedProduct, setSelectedProduct] = useState<StoreInventoryItem | null>(null);
   const [itemSize, setItemSize] = useState<string>("");
   const [itemColor, setItemColor] = useState<string>("");
+  const [itemPriceStatus, setItemPriceStatus] = useState<string>("Regular Price");
   const [itemQty, setItemQty] = useState<number>(10);
   const [draftItems, setDraftItems] = useState<DraftLineItem[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -196,6 +200,7 @@ export default function ReplenishmentFormPage() {
     setSearchQuery(`${p.style_code} — ${p.style_name || p.description}`);
     setItemSize(p.size && p.size !== "-" ? p.size : "");
     setItemColor(p.color && p.color !== "-" ? p.color : "");
+    setItemPriceStatus("Regular Price");
   };
 
   const handleAddDraftItem = () => {
@@ -203,13 +208,15 @@ export default function ReplenishmentFormPage() {
 
     const cleanSize = itemSize.trim();
     const cleanColor = itemColor.trim();
+    const cleanPriceStatus = itemPriceStatus || "Regular Price";
 
     setDraftItems((prev) => {
       const existingIdx = prev.findIndex(
         (d) =>
           d.style_code.toLowerCase() === selectedProduct.style_code.toLowerCase() &&
           d.size.toLowerCase() === cleanSize.toLowerCase() &&
-          d.color.toLowerCase() === cleanColor.toLowerCase()
+          d.color.toLowerCase() === cleanColor.toLowerCase() &&
+          d.price_status === cleanPriceStatus
       );
       if (existingIdx !== -1) {
         const updated = [...prev];
@@ -227,6 +234,7 @@ export default function ReplenishmentFormPage() {
           description: selectedProduct.style_name || selectedProduct.description || selectedProduct.style_code,
           size: cleanSize,
           color: cleanColor,
+          price_status: cleanPriceStatus,
           current_stock: selectedProduct.current_stock,
           requested_qty: itemQty,
         },
@@ -237,12 +245,13 @@ export default function ReplenishmentFormPage() {
     setSearchQuery("");
     setItemSize("");
     setItemColor("");
+    setItemPriceStatus("Regular Price");
     setItemQty(10);
   };
 
   const handleUpdateDraftField = (
     index: number,
-    field: "size" | "color" | "requested_qty",
+    field: "size" | "color" | "price_status" | "requested_qty",
     value: string | number
   ) => {
     if (field === "requested_qty" && Number(value) <= 0) return;
@@ -286,6 +295,7 @@ export default function ReplenishmentFormPage() {
         description: item.description,
         size: item.size || null,
         color: item.color || null,
+        price_status: item.price_status || "Regular Price",
         requested_qty: item.requested_qty,
       }));
 
@@ -506,7 +516,7 @@ export default function ReplenishmentFormPage() {
                       <span className="shrink-0">Avail: {selectedProduct.current_stock}</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div>
                         <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
                           Size
@@ -530,6 +540,22 @@ export default function ReplenishmentFormPage() {
                           onChange={(e) => setItemColor(e.target.value)}
                           className="w-full bg-slate-900 border border-slate-800 text-xs px-2.5 py-1.5 rounded-lg text-white focus:outline-none focus:border-indigo-500"
                         />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                          Price Status
+                        </label>
+                        <select
+                          value={itemPriceStatus}
+                          onChange={(e) => setItemPriceStatus(e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-800 text-xs px-2.5 py-1.5 rounded-lg text-white cursor-pointer focus:outline-none focus:border-indigo-500"
+                        >
+                          {PRICE_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   </div>
@@ -562,13 +588,13 @@ export default function ReplenishmentFormPage() {
                         <p className="text-[11px] text-slate-300 truncate">{item.description}</p>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <input
                           type="text"
                           placeholder="Size"
                           value={item.size}
                           onChange={(e) => handleUpdateDraftField(idx, "size", e.target.value)}
-                          className="w-20 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded text-[10px] text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
+                          className="w-16 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded text-[10px] text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
                         />
                         <input
                           type="text"
@@ -577,6 +603,17 @@ export default function ReplenishmentFormPage() {
                           onChange={(e) => handleUpdateDraftField(idx, "color", e.target.value)}
                           className="w-24 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded text-[10px] text-slate-200 focus:outline-none focus:border-indigo-500"
                         />
+                        <select
+                          value={item.price_status}
+                          onChange={(e) => handleUpdateDraftField(idx, "price_status", e.target.value)}
+                          className="bg-slate-900 border border-slate-800 px-2 py-0.5 rounded text-[10px] text-slate-200 cursor-pointer focus:outline-none focus:border-indigo-500"
+                        >
+                          {PRICE_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
 
