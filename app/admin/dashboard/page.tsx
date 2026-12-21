@@ -92,6 +92,7 @@ interface RequestItem {
   description: string | null;
   size: string | null;
   color: string | null;
+  price_status?: string | null;
   requested_qty: number;
 }
 
@@ -423,17 +424,21 @@ export default function AdminDashboardPage() {
         "Warehouse Quantity",
         "Packing Quantity",
       ]],
-      body: items.map((item, idx) => [
-        idx + 1,
-        item.style_code,
-        item.sku || "-",
-        item.description || item.style_code,
-        item.size || "-",
-        item.color || "-",
-        item.requested_qty,
-        "", // blank for manual write-in
-        "", // blank for manual write-in
-      ]),
+      body: items.map((item, idx) => {
+        const baseName = item.description || item.style_code;
+        const priceTag = item.price_status ? ` [${item.price_status}]` : "";
+        return [
+          idx + 1,
+          item.style_code,
+          item.sku || "-",
+          `${baseName}${priceTag}`,
+          item.size || "-",
+          item.color || "-",
+          item.requested_qty,
+          "", // blank for manual write-in
+          "", // blank for manual write-in
+        ];
+      }),
       foot: [["", "", "", "", "", "TOTAL", totalPcs, "", ""]],
       theme: "grid",
       headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: "bold" },
@@ -1326,7 +1331,20 @@ export default function AdminDashboardPage() {
                                 <tr key={item.id} className="hover:bg-slate-900/50">
                                   <td className="py-2 px-3 font-mono font-bold text-emerald-400">{item.style_code}</td>
                                   <td className="py-2 px-3 font-mono text-blue-400">{item.sku || "-"}</td>
-                                  <td className="py-2 px-3 text-slate-200">{item.description || item.style_code}</td>
+                                  <td className="py-2 px-3 text-slate-200">
+                                    <div>{item.description || item.style_code}</div>
+                                    {item.price_status && (
+                                      <span
+                                        className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                          item.price_status.toLowerCase().includes("markdown")
+                                            ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                                            : "bg-slate-800 text-slate-300 border-slate-700"
+                                        }`}
+                                      >
+                                        {item.price_status}
+                                      </span>
+                                    )}
+                                  </td>
                                   <td className="py-2 px-3 font-mono text-slate-300">{item.size || "-"}</td>
                                   <td className="py-2 px-3 text-slate-300">{item.color || "-"}</td>
                                   <td className="py-2 px-3 text-right font-mono font-black text-white">{item.requested_qty} pcs</td>
