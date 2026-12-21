@@ -16,7 +16,6 @@ import {
   Loader2,
   ArrowLeft,
   ClipboardList,
-  PackageCheck,
   CheckSquare,
 } from "lucide-react";
 
@@ -66,7 +65,7 @@ interface ReplenishmentRequest {
   store: string;
   requested_by: string | null;
   notes: string | null;
-  status: "PENDING" | "COMPLETED";
+  status: "PENDING" | "APPROVED";
   created_at: string;
   completed_at: string | null;
   replenishment_request_items: ReplenishmentRequestItem[];
@@ -94,10 +93,10 @@ export default function ReplenishmentPage() {
 
   // Queue Filter & Multi-Select States
   const [filterStore, setFilterStore] = useState<string>("All Stores");
-  const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "COMPLETED">("ALL");
+  const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "APPROVED">("ALL");
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkCompleting, setBulkCompleting] = useState<boolean>(false);
+  const [bulkApproving, setBulkApproving] = useState<boolean>(false);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -351,74 +350,14 @@ export default function ReplenishmentPage() {
     doc.save(`${trackingId}_${safeStore}_${req.created_at.slice(0, 10)}.pdf`);
   };
 
-  // Shared helper to complete one request and update inventory + scanned_logs
-  const completeSingleRequest = async (req: ReplenishmentRequest) => {
+  // Static status update only — does NOT modify store_inventory or scanned_logs
+  const approveSingleRequest = async (req: ReplenishmentRequest) => {
     const now = new Date().toISOString();
-    const logsToInsert: any[] = [];
-
-    for (const line of req.replenishment_request_items) {
-      const { data: existing } = await supabase
-        .from("store_inventory")
-        .select("*")
-        .eq("store", req.store)
-        .eq("style_code", line.style_code)
-        .maybeSingle();
-
-      const qty = Number(line.requested_qty) || 0;
-
-      if (existing) {
-        await supabase
-          .from("store_inventory")
-          .update({
-            initial_stock: (Number(existing.initial_stock) || 0) + qty,
-            current_stock: (Number(existing.current_stock) || 0) + qty,
-            last_replenished_at: now,
-          })
-          .eq("id", existing.id);
-      } else {
-        await supabase.from("store_inventory").insert({
-          store: req.store,
-          style_code: line.style_code,
-          sku: line.sku,
-          initial_stock: qty,
-          current_stock: qty,
-          safety_stock: 5,
-          last_replenished_at: now,
-        });
-      }
-
-      const matchedInv = inventory.find(
-        (i) =>
-          i.store.toLowerCase() === req.store.toLowerCase() &&
-          i.style_code.toLowerCase() === line.style_code.toLowerCase()
-      );
-      const unitPrice = matchedInv?.price || 0;
-
-      logsToInsert.push({
-        store: req.store,
-        transaction_mode: "delivery",
-        style_code: line.style_code,
-        sku: line.sku || matchedInv?.sku || "-",
-        style_name: matchedInv?.style_name || line.style_code,
-        description: line.description || matchedInv?.description || line.style_code,
-        color: "-",
-        size: "-",
-        department: "General",
-        price: unitPrice,
-        quantity: qty,
-        revenue: unitPrice * qty,
-        scanned_at: now,
-      });
-    }
-
-    if (logsToInsert.length > 0) {
-      await supabase.from("scanned_logs").insert(logsToInsert);
-    }
 
     const { error: statusErr } = await supabase
       .from("replenishment_requests")
       .update({
-        status: "COMPLETED",
+        status: "APPROVED",
         completed_at: now,
       })
       .eq("id", req.id);
@@ -426,49 +365,49 @@ export default function ReplenishmentPage() {
     if (statusErr) throw statusErr;
   };
 
-  const handleMarkDelivered = async (req: ReplenishmentRequest) => {
+  const handleMarkApproved = async (req: ReplenishmentRequest) => {
     const trackingId = formatTrackingId(req.tracking_no);
     const confirmed = confirm(
-      `Mark ${trackingId} (${req.store}) as COMPLETED / DELIVERED?\nThis will add the requested quantities to store_inventory and log deliveries in scanned_logs.`
+      `Mark ${trackingId} (${req.store}) as APPROVED?\n(Status update only — inventory stock will not be changed.)`
     );
     if (!confirmed) return;
 
     setProcessingId(req.id);
     try {
-      await completeSingleRequest(req);
+      await approveSingleRequest(req);
       setSelectedIds((prev) => prev.filter((id) => id !== req.id));
       await fetchData();
-      alert(`${trackingId} marked as COMPLETED! Inventory updated for ${req.store}.`);
+      alert(`${trackingId} marked as APPROVED.`);
     } catch (err: any) {
-      console.error("Failed to mark as delivered:", err);
-      alert(err?.message || "Failed to update inventory for this request.");
+      console.error("Failed to mark as approved:", err);
+      alert(err?.message || "Failed to update request status.");
     } finally {
       setProcessingId(null);
     }
   };
 
-  const handleBulkCompleteSelected = async () => {
+  const handleBulkApproveSelected = async () => {
     const targets = requests.filter((r) => selectedIds.includes(r.id) && r.status === "PENDING");
     if (targets.length === 0) return;
 
     const confirmed = confirm(
-      `Mark ${targets.length} selected replenishment request(s) as COMPLETED?\nThis will update store_inventory and log deliveries in scanned_logs for each one.`
+      `Mark ${targets.length} selected request(s) as APPROVED?\n(Status update only — inventory stock will not be changed.)`
     );
     if (!confirmed) return;
 
-    setBulkCompleting(true);
+    setBulkApproving(true);
     try {
       for (const req of targets) {
-        await completeSingleRequest(req);
+        await approveSingleRequest(req);
       }
       setSelectedIds([]);
       await fetchData();
-      alert(`${targets.length} replenishment request(s) marked as COMPLETED.`);
+      alert(`${targets.length} replenishment request(s) marked as APPROVED.`);
     } catch (err: any) {
-      console.error("Bulk completion failed:", err);
-      alert(err?.message || "One or more requests failed to complete.");
+      console.error("Bulk approval failed:", err);
+      alert(err?.message || "One or more requests failed to update.");
     } finally {
-      setBulkCompleting(false);
+      setBulkApproving(false);
     }
   };
 
@@ -512,7 +451,7 @@ export default function ReplenishmentPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">Stock Replenishment</h1>
             <p className="text-xs text-slate-400">
-              Select a store, list products needing restock, export PDF picklists, and mark deliveries complete
+              Select a store, list products needing restock, export PDF picklists, and track approval status
             </p>
           </div>
         </div>
@@ -755,15 +694,15 @@ export default function ReplenishmentPage() {
             {selectedIds.length > 0 && (
               <button
                 type="button"
-                disabled={bulkCompleting}
-                onClick={handleBulkCompleteSelected}
+                disabled={bulkApproving}
+                onClick={handleBulkApproveSelected}
                 className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-xs cursor-pointer"
               >
                 <CheckSquare className="w-3.5 h-3.5" />
                 <span>
-                  {bulkCompleting
-                    ? "Completing..."
-                    : `Mark Selected as Completed (${selectedIds.length})`}
+                  {bulkApproving
+                    ? "Approving..."
+                    : `Mark Selected as Approved (${selectedIds.length})`}
                 </span>
               </button>
             )}
@@ -783,7 +722,7 @@ export default function ReplenishmentPage() {
               ))}
             </select>
 
-            {(["ALL", "PENDING", "COMPLETED"] as const).map((status) => (
+            {(["ALL", "PENDING", "APPROVED"] as const).map((status) => (
               <button
                 key={status}
                 type="button"
@@ -794,7 +733,7 @@ export default function ReplenishmentPage() {
                     : "bg-slate-950 text-slate-400 border border-slate-800 hover:bg-slate-800"
                 }`}
               >
-                {status === "ALL" ? "All" : status === "PENDING" ? "Pending" : "Completed"}
+                {status === "ALL" ? "All" : status === "PENDING" ? "Pending" : "Approved"}
               </button>
             ))}
           </div>
@@ -847,7 +786,7 @@ export default function ReplenishmentPage() {
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
-                              <CheckCircle2 className="w-3 h-3" /> Completed
+                              <CheckCircle2 className="w-3 h-3" /> Approved
                             </span>
                           )}
                         </div>
@@ -873,12 +812,12 @@ export default function ReplenishmentPage() {
                       {req.status === "PENDING" && (
                         <button
                           type="button"
-                          disabled={processingId === req.id || bulkCompleting}
-                          onClick={() => handleMarkDelivered(req)}
+                          disabled={processingId === req.id || bulkApproving}
+                          onClick={() => handleMarkApproved(req)}
                           className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-[11px] cursor-pointer"
                         >
-                          <PackageCheck className="w-3.5 h-3.5" />
-                          <span>{processingId === req.id ? "Updating..." : "Mark as Delivered"}</span>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{processingId === req.id ? "Updating..." : "Mark as Approved"}</span>
                         </button>
                       )}
                     </div>
