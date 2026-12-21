@@ -12,6 +12,13 @@ import {
   ClipboardList,
   Package,
   CheckCircle2,
+  Clock,
+  ChevronDown,
+  ChevronRight,
+  Edit3,
+  RefreshCw,
+  X,
+  History,
 } from "lucide-react";
 
 const STORES = [
@@ -51,6 +58,29 @@ interface DraftLineItem {
   requested_qty: number;
 }
 
+interface RequestItem {
+  id: string;
+  request_id: string;
+  style_code: string;
+  sku: string | null;
+  description: string | null;
+  size: string | null;
+  color: string | null;
+  price_status?: string | null;
+  requested_qty: number;
+}
+
+interface ReplenishmentRequest {
+  id: string;
+  tracking_no: number | null;
+  store: string;
+  requested_by: string | null;
+  notes: string | null;
+  status: string;
+  created_at: string;
+  replenishment_request_items: RequestItem[];
+}
+
 const formatTrackingId = (trackingNo: number | null | undefined) => {
   if (!trackingNo) return "RPL-0000";
   return `RPL-${String(trackingNo).padStart(4, "0")}`;
@@ -60,6 +90,9 @@ export default function ReplenishmentFormPage() {
   const [inventory, setInventory] = useState<StoreInventoryItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
+  // Form States
+  const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
+  const [editingTrackingId, setEditingTrackingId] = useState<string | null>(null);
   const [selectedStore, setSelectedStore] = useState<string>(STORES[2]);
   const [requestedBy, setRequestedBy] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
@@ -71,7 +104,31 @@ export default function ReplenishmentFormPage() {
   const [itemQty, setItemQty] = useState<number>(10);
   const [draftItems, setDraftItems] = useState<DraftLineItem[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [lastSubmittedId, setLastSubmittedId] = useState<string | null>(null);
+  const [lastSubmittedMsg, setLastSubmittedMsg] = useState<string | null>(null);
+
+  // History States
+  const [history, setHistory] = useState<ReplenishmentRequest[]>([]);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [historyStoreFilter, setHistoryStoreFilter] = useState<string>("All Stores");
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<"ALL" | "PENDING" | "APPROVED">("ALL");
+  const [expandedReqIds, setExpandedReqIds] = useState<Record<string, boolean>>({});
+
+  const fetchHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from("replenishment_requests")
+        .select("*, replenishment_request_items(*)")
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+      setHistory((data as ReplenishmentRequest[]) || []);
+    } catch (err) {
+      console.error("Failed to load replenishment history:", err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
 
   const fetchInventory = useCallback(async () => {
     setLoading(true);
@@ -112,7 +169,6 @@ export default function ReplenishmentFormPage() {
         }
       }
 
-      // Temporary lookup helpers only — actual style_code and sku values stay untouched with leading zeros
       const normKey = (val: any) => String(val ?? "").trim().toLowerCase();
       const stripZeros = (val: string) => val.replace(/^0+/, "") || val;
 
@@ -175,7 +231,8 @@ export default function ReplenishmentFormPage() {
 
   useEffect(() => {
     fetchInventory();
-  }, [fetchInventory]);
+    fetchHistory();
+  }, [fetchInventory, fetchHistory]);
 
   const matchingProducts = useMemo(() => {
     const storeNorm = selectedStore.toLowerCase().trim();
@@ -194,6 +251,54 @@ export default function ReplenishmentFormPage() {
       })
       .slice(0, 25);
   }, [inventory, selectedStore, searchQuery]);
+
+  const filteredHistory = useMemo(() => {
+    return history.filter((req) => {
+      if (historyStoreFilter !== "All Stores" && req.store !== historyStoreFilter) return false;
+      if (historyStatusFilter !== "ALL" && req.status !== historyStatusFilter) return false;
+      return true;
+    });
+  }, [history, historyStoreFilter, historyStatusFilter]);
+
+  const resetForm = () => {
+    setEditingRequestId(null);
+    setEditingTrackingId(null);
+    setRequestedBy("");
+    setNotes("");
+    setSelectedProduct(null);
+    setSearchQuery("");
+    setItemSize("");
+    setItemColor("");
+    setItemPriceStatus("Regular Price");
+    setItemQty(10);
+    setDraftItems([]);
+  };
+
+  const handleEditRequest = (req: ReplenishmentRequest) => {
+    if (req.status === "APPROVED") return;
+
+    setEditingRequestId(req.id);
+    setEditingTrackingId(formatTrackingId(req.tracking_no));
+    setSelectedStore(req.store);
+    setRequestedBy(req.requested_by || "");
+    setNotes(req.notes || "");
+    setSelectedProduct(null);
+    setSearchQuery("");
+    setDraftItems(
+      (req.replenishment_request_items || []).map((item) => ({
+        style_code: item.style_code,
+        sku: item.sku || "-",
+        description: item.description || item.style_code,
+        size: item.size || "",
+        color: item.color || "",
+        price_status: item.price_status || "Regular Price",
+        current_stock: 0,
+        requested_qty: Number(item.requested_qty) || 1,
+      }))
+    );
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const handleSelectProduct = (p: StoreInventoryItem) => {
     setSelectedProduct(p);
@@ -275,43 +380,86 @@ export default function ReplenishmentFormPage() {
 
     setSubmitting(true);
     try {
-      const { data: reqHeader, error: headerErr } = await supabase
-        .from("replenishment_requests")
-        .insert({
-          store: selectedStore,
-          requested_by: requestedBy.trim() || null,
-          notes: notes.trim() || null,
-          status: "PENDING",
-        })
-        .select()
-        .single();
+      if (editingRequestId) {
+        // UPDATE EXISTING REQUEST
+        const { error: headerErr } = await supabase
+          .from("replenishment_requests")
+          .update({
+            store: selectedStore,
+            requested_by: requestedBy.trim() || null,
+            notes: notes.trim() || null,
+          })
+          .eq("id", editingRequestId);
 
-      if (headerErr) throw headerErr;
+        if (headerErr) throw headerErr;
 
-      const linePayloads = draftItems.map((item) => ({
-        request_id: reqHeader.id,
-        style_code: item.style_code,
-        sku: item.sku !== "-" ? item.sku : null,
-        description: item.description,
-        size: item.size || null,
-        color: item.color || null,
-        price_status: item.price_status || "Regular Price",
-        requested_qty: item.requested_qty,
-      }));
+        // Replace line items with the updated draft list
+        const { error: delErr } = await supabase
+          .from("replenishment_request_items")
+          .delete()
+          .eq("request_id", editingRequestId);
 
-      const { error: linesErr } = await supabase
-        .from("replenishment_request_items")
-        .insert(linePayloads);
+        if (delErr) throw delErr;
 
-      if (linesErr) throw linesErr;
+        const linePayloads = draftItems.map((item) => ({
+          request_id: editingRequestId,
+          style_code: item.style_code,
+          sku: item.sku !== "-" ? item.sku : null,
+          description: item.description,
+          size: item.size || null,
+          color: item.color || null,
+          price_status: item.price_status || "Regular Price",
+          requested_qty: item.requested_qty,
+        }));
 
-      setLastSubmittedId(formatTrackingId(reqHeader.tracking_no));
-      setDraftItems([]);
-      setRequestedBy("");
-      setNotes("");
+        const { error: insErr } = await supabase
+          .from("replenishment_request_items")
+          .insert(linePayloads);
+
+        if (insErr) throw insErr;
+
+        setLastSubmittedMsg(`Request ${editingTrackingId} updated successfully!`);
+        resetForm();
+        await fetchHistory();
+      } else {
+        // CREATE NEW REQUEST
+        const { data: reqHeader, error: headerErr } = await supabase
+          .from("replenishment_requests")
+          .insert({
+            store: selectedStore,
+            requested_by: requestedBy.trim() || null,
+            notes: notes.trim() || null,
+            status: "PENDING",
+          })
+          .select()
+          .single();
+
+        if (headerErr) throw headerErr;
+
+        const linePayloads = draftItems.map((item) => ({
+          request_id: reqHeader.id,
+          style_code: item.style_code,
+          sku: item.sku !== "-" ? item.sku : null,
+          description: item.description,
+          size: item.size || null,
+          color: item.color || null,
+          price_status: item.price_status || "Regular Price",
+          requested_qty: item.requested_qty,
+        }));
+
+        const { error: linesErr } = await supabase
+          .from("replenishment_request_items")
+          .insert(linePayloads);
+
+        if (linesErr) throw linesErr;
+
+        setLastSubmittedMsg(`Request ${formatTrackingId(reqHeader.tracking_no)} submitted for approval!`);
+        resetForm();
+        await fetchHistory();
+      }
     } catch (err: any) {
-      console.error("Failed to submit replenishment request:", err);
-      alert(err?.message || "Failed to submit replenishment request.");
+      console.error("Failed to save replenishment request:", err);
+      alert(err?.message || "Failed to save replenishment request.");
     } finally {
       setSubmitting(false);
     }
@@ -321,7 +469,7 @@ export default function ReplenishmentFormPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 px-4 py-6">
-      <div className="max-w-2xl mx-auto space-y-4">
+      <div className="max-w-2xl mx-auto space-y-5">
         {/* TOP BAR */}
         <header className="flex items-center justify-between gap-3 bg-slate-900/70 border border-slate-800/80 rounded-2xl px-4 py-3">
           <div className="flex items-center gap-3">
@@ -330,7 +478,7 @@ export default function ReplenishmentFormPage() {
             </div>
             <div>
               <h1 className="text-base font-bold text-white leading-tight">Stock Replenishment</h1>
-              <p className="text-[11px] text-slate-400">Submit a restock request for your store</p>
+              <p className="text-[11px] text-slate-400">Submit or update a restock request for your store</p>
             </div>
           </div>
 
@@ -344,17 +492,15 @@ export default function ReplenishmentFormPage() {
         </header>
 
         {/* SUCCESS BANNER */}
-        {lastSubmittedId && (
+        {lastSubmittedMsg && (
           <div className="flex items-center justify-between gap-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 rounded-xl px-4 py-2.5 text-xs">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>
-                Request <strong className="font-mono">{lastSubmittedId}</strong> submitted for approval!
-              </span>
+              <span>{lastSubmittedMsg}</span>
             </div>
             <button
               type="button"
-              onClick={() => setLastSubmittedId(null)}
+              onClick={() => setLastSubmittedMsg(null)}
               className="text-emerald-400 hover:text-emerald-200 text-[11px] font-bold cursor-pointer"
             >
               Dismiss
@@ -365,13 +511,27 @@ export default function ReplenishmentFormPage() {
         {/* FORM */}
         <form
           onSubmit={handleSubmitRequest}
-          className="bg-slate-900/70 border border-slate-800/80 rounded-2xl p-5 space-y-4 shadow-xl"
+          className={`bg-slate-900/70 border rounded-2xl p-5 space-y-4 shadow-xl transition ${
+            editingRequestId ? "border-amber-500/50" : "border-slate-800/80"
+          }`}
         >
           <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
-            <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <Package className="w-4 h-4 text-indigo-400" />
-              New Request
-            </h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <Package className={`w-4 h-4 ${editingRequestId ? "text-amber-400" : "text-indigo-400"}`} />
+                {editingRequestId ? `Editing ${editingTrackingId}` : "New Request"}
+              </h2>
+              {editingRequestId && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 hover:text-white bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-lg cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Cancel Edit</span>
+                </button>
+              )}
+            </div>
             <span className="text-[11px] font-mono text-slate-400">
               {draftItems.length} item{draftItems.length === 1 ? "" : "s"} •{" "}
               <span className="text-indigo-300 font-bold">{totalDraftPcs} pcs</span>
@@ -386,9 +546,12 @@ export default function ReplenishmentFormPage() {
                 onChange={(e) => {
                   setSelectedStore(e.target.value);
                   setSelectedProduct(null);
-                  setDraftItems([]);
+                  if (!editingRequestId) {
+                    setDraftItems([]);
+                  }
                 }}
-                className="w-full bg-slate-950 border border-slate-800 text-xs px-3 py-2.5 rounded-xl text-white font-semibold cursor-pointer focus:outline-none focus:border-indigo-500"
+                disabled={!!editingRequestId}
+                className="w-full bg-slate-950 border border-slate-800 text-xs px-3 py-2.5 rounded-xl text-white font-semibold cursor-pointer focus:outline-none focus:border-indigo-500 disabled:opacity-60"
               >
                 {STORES.map((st) => (
                   <option key={st} value={st}>
@@ -645,13 +808,209 @@ export default function ReplenishmentFormPage() {
           <button
             type="submit"
             disabled={submitting || draftItems.length === 0}
-            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-emerald-950/40"
+            className={`w-full py-2.5 disabled:opacity-40 font-black rounded-xl text-xs transition cursor-pointer shadow-lg ${
+              editingRequestId
+                ? "bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-950/40"
+                : "bg-emerald-600 hover:bg-emerald-500 text-slate-950 shadow-emerald-950/40"
+            }`}
           >
             {submitting
-              ? "Submitting..."
+              ? "Saving..."
+              : editingRequestId
+              ? `Save Changes to ${editingTrackingId} (${draftItems.length} item${draftItems.length === 1 ? "" : "s"})`
               : `Submit Request (${draftItems.length} item${draftItems.length === 1 ? "" : "s"})`}
           </button>
         </form>
+
+        {/* REPLENISHMENT REQUEST HISTORY (NO APPROVAL BUTTON) */}
+        <section className="bg-slate-900/70 border border-slate-800/80 rounded-2xl overflow-hidden shadow-xl">
+          <div className="p-4 border-b border-slate-800/80 bg-slate-950/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-indigo-400" />
+              <h2 className="text-xs font-bold text-white uppercase tracking-wider">Request History</h2>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                {filteredHistory.length}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={historyStoreFilter}
+                onChange={(e) => setHistoryStoreFilter(e.target.value)}
+                className="bg-slate-950 border border-slate-800 text-[11px] font-semibold text-slate-200 px-2.5 py-1.5 rounded-lg focus:outline-none focus:border-indigo-500 cursor-pointer"
+              >
+                <option value="All Stores">All Stores</option>
+                {STORES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                {(["ALL", "PENDING", "APPROVED"] as const).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setHistoryStatusFilter(status)}
+                    className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase transition cursor-pointer ${
+                      historyStatusFilter === status
+                        ? "bg-indigo-600 text-white"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {status}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={fetchHistory}
+                className="bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 p-1.5 rounded-lg transition cursor-pointer"
+                title="Refresh history"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+          </div>
+
+          {historyLoading ? (
+            <div className="p-8 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+              <span>Loading request history...</span>
+            </div>
+          ) : filteredHistory.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 italic">
+              No replenishment requests found.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-800/70 max-h-[520px] overflow-y-auto">
+              {filteredHistory.map((req) => {
+                const items = req.replenishment_request_items || [];
+                const totalPcs = items.reduce((sum, i) => sum + (Number(i.requested_qty) || 0), 0);
+                const isExpanded = !!expandedReqIds[req.id];
+                const isApproved = req.status === "APPROVED";
+                const isBeingEdited = editingRequestId === req.id;
+
+                return (
+                  <div
+                    key={req.id}
+                    className={`transition ${
+                      isBeingEdited ? "bg-amber-500/10" : "hover:bg-slate-900/50"
+                    }`}
+                  >
+                    <div className="p-3.5 flex items-start sm:items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedReqIds((prev) => ({ ...prev, [req.id]: !prev[req.id] }))
+                        }
+                        className="flex items-start gap-2.5 text-left flex-1 min-w-0 cursor-pointer"
+                      >
+                        <span className="mt-0.5 text-slate-400 shrink-0">
+                          {isExpanded ? (
+                            <ChevronDown className="w-4 h-4" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4" />
+                          )}
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-black text-sky-300 bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 rounded">
+                              {formatTrackingId(req.tracking_no)}
+                            </span>
+                            <span className="text-xs font-bold text-white truncate">{req.store}</span>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                isApproved
+                                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                  : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                              }`}
+                            >
+                              {isApproved ? (
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                              ) : (
+                                <Clock className="w-2.5 h-2.5" />
+                              )}
+                              {req.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            {new Date(req.created_at).toLocaleDateString("en-PH")} • {items.length}{" "}
+                            item{items.length === 1 ? "" : "s"} ({totalPcs} pcs)
+                            {req.requested_by ? ` • ${req.requested_by}` : ""}
+                            {req.notes ? ` • "${req.notes}"` : ""}
+                          </p>
+                        </div>
+                      </button>
+
+                      {!isApproved && (
+                        <button
+                          type="button"
+                          onClick={() => handleEditRequest(req)}
+                          className="inline-flex items-center gap-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer shrink-0"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isExpanded && (
+                      <div className="px-3.5 pb-3.5 pl-9">
+                        <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
+                          <table className="w-full text-left border-collapse text-[11px]">
+                            <thead>
+                              <tr className="border-b border-slate-800 text-[9px] font-black uppercase tracking-wider text-slate-400">
+                                <th className="py-1.5 px-2.5">Style / SKU</th>
+                                <th className="py-1.5 px-2.5">Product</th>
+                                <th className="py-1.5 px-2.5">Size / Color</th>
+                                <th className="py-1.5 px-2.5 text-right">Qty</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/60">
+                              {items.map((item) => (
+                                <tr key={item.id} className="hover:bg-slate-900/50">
+                                  <td className="py-1.5 px-2.5 font-mono">
+                                    <div className="text-emerald-400 font-bold">{item.style_code}</div>
+                                    {item.sku && (
+                                      <div className="text-[10px] text-blue-400">{item.sku}</div>
+                                    )}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-slate-200">
+                                    <div>{item.description || item.style_code}</div>
+                                    {item.price_status && (
+                                      <span
+                                        className={`inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded border ${
+                                          item.price_status.toLowerCase().includes("markdown")
+                                            ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                                            : "bg-slate-800 text-slate-300 border-slate-700"
+                                        }`}
+                                      >
+                                        {item.price_status}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-slate-300">
+                                    {item.size || "-"} / {item.color || "-"}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-right font-mono font-bold text-white">
+                                    {item.requested_qty}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
