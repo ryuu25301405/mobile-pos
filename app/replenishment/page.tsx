@@ -6,7 +6,6 @@ import { supabase } from "@/lib/supabase";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
-  Boxes,
   Plus,
   Trash2,
   Search,
@@ -17,6 +16,9 @@ import {
   ArrowLeft,
   ClipboardList,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  Package,
 } from "lucide-react";
 
 const STORES = [
@@ -91,12 +93,13 @@ export default function ReplenishmentPage() {
   const [draftItems, setDraftItems] = useState<DraftLineItem[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Queue Filter & Multi-Select States
+  // Queue Filter, Expand & Multi-Select States
   const [filterStore, setFilterStore] = useState<string>("All Stores");
   const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "APPROVED">("ALL");
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkApproving, setBulkApproving] = useState<boolean>(false);
+  const [expandedIds, setExpandedIds] = useState<string[]>([]);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -194,7 +197,7 @@ export default function ReplenishmentPage() {
           (item.style_name && item.style_name.toLowerCase().includes(q))
         );
       })
-      .slice(0, 30);
+      .slice(0, 25);
   }, [inventory, selectedStore, searchQuery]);
 
   const handleAddDraftItem = () => {
@@ -411,6 +414,12 @@ export default function ReplenishmentPage() {
     }
   };
 
+  const stats = useMemo(() => {
+    const pending = requests.filter((r) => r.status === "PENDING").length;
+    const approved = requests.filter((r) => r.status === "APPROVED").length;
+    return { total: requests.length, pending, approved };
+  }, [requests]);
+
   const filteredRequests = useMemo(() => {
     return requests.filter((req) => {
       if (filterStore !== "All Stores" && req.store !== filterStore) return false;
@@ -440,416 +449,466 @@ export default function ReplenishmentPage() {
     }
   };
 
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const totalDraftPcs = draftItems.reduce((sum, i) => sum + i.requested_qty, 0);
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6 flex flex-col">
-      {/* HEADER */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-5">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-indigo-600/20 border border-indigo-500/30 rounded-xl text-indigo-400">
-            <ClipboardList className="w-6 h-6" />
+    <div className="min-h-screen bg-slate-950 text-slate-100 px-4 py-4 md:px-6 md:py-5">
+      <div className="max-w-[1440px] mx-auto space-y-4">
+        {/* COMPACT TOP BAR */}
+        <header className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/70 border border-slate-800/80 rounded-2xl px-4 py-3 backdrop-blur">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-indigo-500/15 border border-indigo-500/30 rounded-xl text-indigo-400">
+              <ClipboardList className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-base md:text-lg font-bold tracking-tight text-white leading-tight">
+                Stock Replenishment
+              </h1>
+              <p className="text-[11px] text-slate-400">
+                Request restocks, export PDF picklists &amp; approve batches
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">Stock Replenishment</h1>
-            <p className="text-xs text-slate-400">
-              Select a store, list products needing restock, export PDF picklists, and track approval status
-            </p>
-          </div>
-        </div>
 
-        <Link
-          href="/inventory"
-          className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-bold px-3.5 py-2 rounded-lg text-xs transition w-fit"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to Inventory</span>
-        </Link>
-      </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Compact Status Pills */}
+            <div className="hidden sm:flex items-center gap-1.5 mr-2 text-[11px] font-mono">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+                Total <strong className="text-white ml-1">{stats.total}</strong>
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300">
+                Pending <strong className="text-amber-200 ml-1">{stats.pending}</strong>
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
+                Approved <strong className="text-emerald-200 ml-1">{stats.approved}</strong>
+              </span>
+            </div>
 
-      {/* NEW REPLENISHMENT REQUEST FORM */}
-      <form
-        onSubmit={handleSubmitRequest}
-        className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-xl"
-      >
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h2 className="text-sm font-bold text-white uppercase tracking-wide flex items-center gap-2">
-            <Boxes className="w-4 h-4 text-indigo-400" />
-            New Replenishment Request
-          </h2>
-          <span className="text-xs font-mono text-slate-400">
-            {draftItems.length} item{draftItems.length === 1 ? "" : "s"} listed (
-            {draftItems.reduce((sum, i) => sum + i.requested_qty, 0)} total pcs)
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Store Location *</label>
-            <select
-              value={selectedStore}
-              onChange={(e) => {
-                setSelectedStore(e.target.value);
-                setSelectedProduct(null);
-                setDraftItems([]);
-              }}
-              className="w-full bg-slate-950 border border-slate-700 text-xs px-3 py-2.5 rounded-xl text-white font-bold cursor-pointer focus:outline-none focus:border-indigo-500"
+            <Link
+              href="/inventory"
+              className="flex items-center gap-1.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/80 font-semibold px-3 py-1.5 rounded-xl text-xs transition"
             >
-              {STORES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Inventory</span>
+            </Link>
           </div>
+        </header>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Requested By</label>
-            <input
-              type="text"
-              placeholder="Staff name (optional)"
-              value={requestedBy}
-              onChange={(e) => setRequestedBy(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 text-xs px-3 py-2.5 rounded-xl text-white focus:outline-none focus:border-indigo-500"
-            />
-          </div>
+        {/* 2-COLUMN COMPACT WORKSPACE */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* LEFT: NEW REQUEST BUILDER */}
+          <form
+            onSubmit={handleSubmitRequest}
+            className="lg:col-span-5 bg-slate-900/70 border border-slate-800/80 rounded-2xl p-4 space-y-3.5 shadow-xl lg:sticky lg:top-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
+              <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <Package className="w-4 h-4 text-indigo-400" />
+                New Request
+              </h2>
+              <span className="text-[11px] font-mono text-slate-400">
+                {draftItems.length} item{draftItems.length === 1 ? "" : "s"} •{" "}
+                <span className="text-indigo-300 font-bold">{totalDraftPcs} pcs</span>
+              </span>
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Notes</label>
-            <input
-              type="text"
-              placeholder="e.g. Weekend promo restock"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 text-xs px-3 py-2.5 rounded-xl text-white focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-        </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="col-span-2">
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Store *</label>
+                <select
+                  value={selectedStore}
+                  onChange={(e) => {
+                    setSelectedStore(e.target.value);
+                    setSelectedProduct(null);
+                    setDraftItems([]);
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 text-xs px-3 py-2 rounded-xl text-white font-semibold cursor-pointer focus:outline-none focus:border-indigo-500"
+                >
+                  {STORES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        {/* PRODUCT PICKER */}
-        <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            <div className="md:col-span-7 relative">
-              <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
-                Search Product in {selectedStore}
-              </label>
-              <div className="relative">
-                <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Requested By</label>
                 <input
                   type="text"
-                  placeholder="Type style code, SKU, or description..."
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setSelectedProduct(null);
-                  }}
-                  className="w-full bg-slate-900 border border-slate-700 text-xs pl-9 pr-3 py-2.5 rounded-xl text-white font-mono focus:outline-none focus:border-indigo-500"
+                  placeholder="Name (optional)"
+                  value={requestedBy}
+                  onChange={(e) => setRequestedBy(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 text-xs px-3 py-2 rounded-xl text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Notes</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Weekend restock"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 text-xs px-3 py-2 rounded-xl text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
             </div>
 
-            <div className="md:col-span-3">
-              <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Qty Needed</label>
-              <input
-                type="number"
-                min={1}
-                value={itemQty}
-                onChange={(e) => setItemQty(Number(e.target.value))}
-                className="w-full bg-slate-900 border border-slate-700 text-xs px-3 py-2.5 rounded-xl text-white font-mono font-bold focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="md:col-span-2">
-              <button
-                type="button"
-                disabled={!selectedProduct || itemQty <= 0}
-                onClick={handleAddDraftItem}
-                className="w-full flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold px-3 py-2.5 rounded-xl text-xs transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Item</span>
-              </button>
-            </div>
-          </div>
-
-          {!selectedProduct && searchQuery.trim().length > 0 && (
-            <div className="max-h-44 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950 divide-y divide-slate-900">
-              {matchingProducts.length === 0 ? (
-                <p className="p-3 text-xs text-slate-500 italic">No matching products found in {selectedStore}.</p>
-              ) : (
-                matchingProducts.map((p) => (
-                  <div
-                    key={p.id}
-                    onClick={() => {
-                      setSelectedProduct(p);
-                      setSearchQuery(`${p.style_code} — ${p.description}`);
-                    }}
-                    className="p-2.5 hover:bg-slate-900 cursor-pointer flex items-center justify-between text-xs font-mono"
-                  >
-                    <div>
-                      <span className="text-emerald-400 font-bold">{p.style_code}</span>
-                      <span className="text-slate-300 font-sans ml-2">{p.description}</span>
-                      {p.sku && <span className="text-blue-400 ml-2">({p.sku})</span>}
-                    </div>
-                    <span
-                      className={`font-bold ${
-                        p.current_stock <= 0
-                          ? "text-rose-400"
-                          : p.current_stock <= 5
-                          ? "text-amber-400"
-                          : "text-indigo-300"
-                      }`}
-                    >
-                      Avail: {p.current_stock}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {selectedProduct && (
-            <div className="text-xs font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 rounded-lg flex items-center justify-between">
-              <span>
-                Selected: <strong>{selectedProduct.style_code}</strong> ({selectedProduct.description})
-              </span>
-              <span>Current Stock: {selectedProduct.current_stock} pcs</span>
-            </div>
-          )}
-        </div>
-
-        {/* DRAFT ITEMS TABLE */}
-        {draftItems.length > 0 && (
-          <div className="overflow-x-auto border border-slate-800 rounded-xl">
-            <table className="w-full text-left text-xs font-mono">
-              <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
-                <tr>
-                  <th className="px-4 py-2.5">Style Code</th>
-                  <th className="px-4 py-2.5">SKU</th>
-                  <th className="px-4 py-2.5">Description</th>
-                  <th className="px-4 py-2.5 text-right">Current Stock</th>
-                  <th className="px-4 py-2.5 text-right">Qty Needed</th>
-                  <th className="px-4 py-2.5 text-center">Remove</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {draftItems.map((item, idx) => (
-                  <tr key={idx} className="hover:bg-slate-800/40">
-                    <td className="px-4 py-2.5 text-emerald-400 font-bold">{item.style_code}</td>
-                    <td className="px-4 py-2.5 text-blue-400">{item.sku}</td>
-                    <td className="px-4 py-2.5 text-slate-200 font-sans">{item.description}</td>
-                    <td className="px-4 py-2.5 text-right text-slate-400">{item.current_stock}</td>
-                    <td className="px-4 py-2.5 text-right">
-                      <input
-                        type="number"
-                        min={1}
-                        value={item.requested_qty}
-                        onChange={(e) => handleUpdateDraftQty(idx, Number(e.target.value))}
-                        className="w-20 bg-slate-950 border border-slate-700 px-2 py-1 rounded text-right text-white font-bold"
-                      />
-                    </td>
-                    <td className="px-4 py-2.5 text-center">
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveDraftItem(idx)}
-                        className="text-rose-400 hover:text-rose-300 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4 mx-auto" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={submitting || draftItems.length === 0}
-            className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer"
-          >
-            {submitting ? "Submitting..." : `Submit Replenishment Request (${draftItems.length})`}
-          </button>
-        </div>
-      </form>
-
-      {/* REQUESTS QUEUE */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-bold text-white uppercase tracking-wide">Replenishment Requests</h2>
-
-            {pendingInView.length > 0 && (
-              <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none bg-slate-950 border border-slate-800 px-2.5 py-1.5 rounded-lg">
-                <input
-                  type="checkbox"
-                  checked={allPendingSelected}
-                  onChange={toggleSelectAllPending}
-                  className="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0"
-                />
-                <span>Select All Pending ({pendingInView.length})</span>
-              </label>
-            )}
-
-            {selectedIds.length > 0 && (
-              <button
-                type="button"
-                disabled={bulkApproving}
-                onClick={handleBulkApproveSelected}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-xs cursor-pointer"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>
-                  {bulkApproving
-                    ? "Approving..."
-                    : `Mark Selected as Approved (${selectedIds.length})`}
-                </span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={filterStore}
-              onChange={(e) => setFilterStore(e.target.value)}
-              className="bg-slate-950 border border-slate-700 text-xs px-3 py-2 rounded-xl text-white font-bold cursor-pointer"
-            >
-              <option value="All Stores">All Stores</option>
-              {STORES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-
-            {(["ALL", "PENDING", "APPROVED"] as const).map((status) => (
-              <button
-                key={status}
-                type="button"
-                onClick={() => setFilterStatus(status)}
-                className={`px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                  filterStatus === status
-                    ? "bg-indigo-600 text-white"
-                    : "bg-slate-950 text-slate-400 border border-slate-800 hover:bg-slate-800"
-                }`}
-              >
-                {status === "ALL" ? "All" : status === "PENDING" ? "Pending" : "Approved"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="p-12 text-center text-slate-500">
-            <Loader2 className="w-7 h-7 animate-spin mx-auto text-indigo-500 mb-2" />
-            Loading requests...
-          </div>
-        ) : filteredRequests.length === 0 ? (
-          <p className="p-10 text-center text-slate-500 italic text-xs">No replenishment requests found.</p>
-        ) : (
-          <div className="space-y-4">
-            {filteredRequests.map((req) => {
-              const totalPcs = (req.replenishment_request_items || []).reduce(
-                (sum, i) => sum + Number(i.requested_qty || 0),
-                0
-              );
-              const trackingId = formatTrackingId(req.tracking_no);
-              const isSelected = selectedIds.includes(req.id);
-
-              return (
-                <div
-                  key={req.id}
-                  className={`bg-slate-950/70 border rounded-xl p-4 space-y-3 transition ${
-                    isSelected ? "border-emerald-500/60" : "border-slate-800"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      {req.status === "PENDING" && (
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleSelectOne(req.id)}
-                          className="mt-1 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0 cursor-pointer"
-                        />
-                      )}
-
-                      <div className="space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded">
-                            {trackingId}
-                          </span>
-                          <span className="font-bold text-white text-sm">{req.store}</span>
-                          {req.status === "PENDING" ? (
-                            <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
-                              <Clock className="w-3 h-3" /> Pending
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
-                              <CheckCircle2 className="w-3 h-3" /> Approved
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-400 font-mono">
-                          {new Date(req.created_at).toLocaleString("en-PH")} •{" "}
-                          {req.replenishment_request_items?.length || 0} items ({totalPcs} pcs)
-                          {req.requested_by ? ` • By: ${req.requested_by}` : ""}
-                          {req.notes ? ` • "${req.notes}"` : ""}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleExportPDF(req)}
-                        className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>Export PDF</span>
-                      </button>
-
-                      {req.status === "PENDING" && (
-                        <button
-                          type="button"
-                          disabled={processingId === req.id || bulkApproving}
-                          onClick={() => handleMarkApproved(req)}
-                          className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-[11px] cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{processingId === req.id ? "Updating..." : "Mark as Approved"}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="overflow-x-auto border border-slate-800/80 rounded-lg">
-                    <table className="w-full text-left text-xs font-mono">
-                      <thead className="bg-slate-900 text-slate-400 uppercase text-[10px]">
-                        <tr>
-                          <th className="px-3 py-2">Style Code</th>
-                          <th className="px-3 py-2">SKU</th>
-                          <th className="px-3 py-2">Description</th>
-                          <th className="px-3 py-2 text-right">Qty</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/50">
-                        {(req.replenishment_request_items || []).map((line) => (
-                          <tr key={line.id}>
-                            <td className="px-3 py-2 text-emerald-400 font-bold">{line.style_code}</td>
-                            <td className="px-3 py-2 text-blue-400">{line.sku || "-"}</td>
-                            <td className="px-3 py-2 text-slate-300 font-sans">{line.description || "-"}</td>
-                            <td className="px-3 py-2 text-right font-bold text-white">{line.requested_qty}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+            {/* COMPACT PRODUCT SEARCH + ADD */}
+            <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
+              <div className="flex gap-2 items-end">
+                <div className="flex-1 min-w-0">
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                    Add Product
+                  </label>
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-slate-500" />
+                    <input
+                      type="text"
+                      placeholder="Style code, SKU, or desc..."
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setSelectedProduct(null);
+                      }}
+                      className="w-full bg-slate-900 border border-slate-800 text-xs pl-8 pr-2.5 py-2 rounded-lg text-white font-mono focus:outline-none focus:border-indigo-500"
+                    />
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+
+                <div className="w-16">
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Qty</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={itemQty}
+                    onChange={(e) => setItemQty(Number(e.target.value))}
+                    className="w-full bg-slate-900 border border-slate-800 text-xs px-2 py-2 rounded-lg text-white font-mono font-bold text-center focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!selectedProduct || itemQty <= 0}
+                  onClick={handleAddDraftItem}
+                  className="flex items-center justify-center gap-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-bold px-3 py-2 rounded-lg text-xs transition cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+
+              {!selectedProduct && searchQuery.trim().length > 0 && (
+                <div className="max-h-40 overflow-y-auto border border-slate-800 rounded-lg bg-slate-950 divide-y divide-slate-900">
+                  {matchingProducts.length === 0 ? (
+                    <p className="p-2.5 text-[11px] text-slate-500 italic">No match in {selectedStore}.</p>
+                  ) : (
+                    matchingProducts.map((p) => (
+                      <div
+                        key={p.id}
+                        onClick={() => {
+                          setSelectedProduct(p);
+                          setSearchQuery(`${p.style_code} — ${p.description}`);
+                        }}
+                        className="px-2.5 py-2 hover:bg-slate-900 cursor-pointer flex items-center justify-between gap-2 text-[11px] font-mono"
+                      >
+                        <div className="truncate">
+                          <span className="text-emerald-400 font-bold">{p.style_code}</span>
+                          <span className="text-slate-300 font-sans ml-1.5">{p.description}</span>
+                        </div>
+                        <span
+                          className={`shrink-0 font-bold ${
+                            p.current_stock <= 0
+                              ? "text-rose-400"
+                              : p.current_stock <= 5
+                              ? "text-amber-400"
+                              : "text-indigo-300"
+                          }`}
+                        >
+                          {p.current_stock}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {selectedProduct && (
+                <div className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    <strong>{selectedProduct.style_code}</strong> • {selectedProduct.description}
+                  </span>
+                  <span className="shrink-0">Avail: {selectedProduct.current_stock}</span>
+                </div>
+              )}
+            </div>
+
+            {/* DRAFT ITEMS LIST */}
+            <div className="border border-slate-800/80 rounded-xl overflow-hidden bg-slate-950/50">
+              {draftItems.length === 0 ? (
+                <div className="py-7 text-center text-[11px] text-slate-500 italic">
+                  Search &amp; add products above to build your request.
+                </div>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-800/60">
+                  {draftItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-slate-900/50 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 font-mono">
+                          <span className="text-emerald-400 font-bold text-[11px]">{item.style_code}</span>
+                          {item.sku !== "-" && (
+                            <span className="text-blue-400 text-[10px]">({item.sku})</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-300 truncate">{item.description}</p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          type="number"
+                          min={1}
+                          value={item.requested_qty}
+                          onChange={(e) => handleUpdateDraftQty(idx, Number(e.target.value))}
+                          className="w-14 bg-slate-900 border border-slate-700 px-1.5 py-1 rounded-md text-center text-white font-mono text-xs font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftItem(idx)}
+                          className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer transition"
+                          title="Remove item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting || draftItems.length === 0}
+              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-emerald-950/40"
+            >
+              {submitting ? "Submitting..." : `Submit Request (${draftItems.length} item${draftItems.length === 1 ? "" : "s"})`}
+            </button>
+          </form>
+
+          {/* RIGHT: COMPACT REQUESTS QUEUE */}
+          <section className="lg:col-span-7 bg-slate-900/70 border border-slate-800/80 rounded-2xl p-4 space-y-3.5 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/80 pb-3">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-xs font-bold text-white uppercase tracking-wider">Requests Queue</h2>
+
+                {pendingInView.length > 0 && (
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none bg-slate-950 border border-slate-800 px-2 py-1 rounded-lg">
+                    <input
+                      type="checkbox"
+                      checked={allPendingSelected}
+                      onChange={toggleSelectAllPending}
+                      className="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0"
+                    />
+                    <span>All ({pendingInView.length})</span>
+                  </label>
+                )}
+
+                {selectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={bulkApproving}
+                    onClick={handleBulkApproveSelected}
+                    className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-2.5 py-1 rounded-lg text-[11px] cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{bulkApproving ? "Approving..." : `Approve (${selectedIds.length})`}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={filterStore}
+                  onChange={(e) => setFilterStore(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 text-[11px] px-2.5 py-1.5 rounded-lg text-white font-semibold cursor-pointer focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="All Stores">All Stores</option>
+                  {STORES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                  {(["ALL", "PENDING", "APPROVED"] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setFilterStatus(status)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                        filterStatus === status
+                          ? "bg-indigo-600 text-white shadow"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {status === "ALL" ? "All" : status === "PENDING" ? "Pending" : "Approved"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="py-16 text-center text-slate-500 text-xs">
+                <Loader2 className="w-6 h-6 animate-spin mx-auto text-indigo-500 mb-2" />
+                Loading requests...
+              </div>
+            ) : filteredRequests.length === 0 ? (
+              <div className="py-14 text-center text-slate-500 italic text-xs">
+                No replenishment requests match your filter.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[72vh] overflow-y-auto pr-1">
+                {filteredRequests.map((req) => {
+                  const items = req.replenishment_request_items || [];
+                  const totalPcs = items.reduce((sum, i) => sum + Number(i.requested_qty || 0), 0);
+                  const trackingId = formatTrackingId(req.tracking_no);
+                  const isSelected = selectedIds.includes(req.id);
+                  const isExpanded = expandedIds.includes(req.id);
+
+                  return (
+                    <div
+                      key={req.id}
+                      className={`bg-slate-950/75 border rounded-xl overflow-hidden transition ${
+                        isSelected
+                          ? "border-emerald-500/60"
+                          : isExpanded
+                          ? "border-slate-700"
+                          : "border-slate-800/80 hover:border-slate-700/80"
+                      }`}
+                    >
+                      {/* COMPACT SUMMARY ROW */}
+                      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {req.status === "PENDING" ? (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectOne(req.id)}
+                              className="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0 cursor-pointer shrink-0"
+                            />
+                          ) : (
+                            <span className="w-3.5 shrink-0" />
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => toggleExpand(req.id)}
+                            className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+                            )}
+
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-[10px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-1.5 py-0.5 rounded">
+                                  {trackingId}
+                                </span>
+                                <span className="font-semibold text-white text-xs truncate">
+                                  {req.store}
+                                </span>
+                                {req.status === "PENDING" ? (
+                                  <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-400 border border-amber-500/25 px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase">
+                                    <Clock className="w-2.5 h-2.5" /> Pending
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase">
+                                    <CheckCircle2 className="w-2.5 h-2.5" /> Approved
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-slate-400 font-mono mt-0.5 truncate">
+                                {new Date(req.created_at).toLocaleDateString("en-PH")} • {items.length} item
+                                {items.length === 1 ? "" : "s"} ({totalPcs} pcs)
+                                {req.requested_by ? ` • ${req.requested_by}` : ""}
+                                {req.notes ? ` • "${req.notes}"` : ""}
+                              </p>
+                            </div>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleExportPDF(req)}
+                            className="flex items-center gap-1 bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2.5 py-1.5 rounded-lg text-[10px] font-bold cursor-pointer transition"
+                          >
+                            <FileText className="w-3 h-3" />
+                            <span>PDF</span>
+                          </button>
+
+                          {req.status === "PENDING" && (
+                            <button
+                              type="button"
+                              disabled={processingId === req.id || bulkApproving}
+                              onClick={() => handleMarkApproved(req)}
+                              className="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-2.5 py-1.5 rounded-lg text-[10px] cursor-pointer transition"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>{processingId === req.id ? "..." : "Approve"}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* EXPANDABLE LINE ITEMS TABLE */}
+                      {isExpanded && (
+                        <div className="border-t border-slate-800/80 bg-slate-950 px-3.5 py-2">
+                          <table className="w-full text-left text-[11px] font-mono">
+                            <thead className="text-slate-500 uppercase text-[9px] border-b border-slate-800/60">
+                              <tr>
+                                <th className="py-1.5 pr-2">Style Code</th>
+                                <th className="py-1.5 px-2">SKU</th>
+                                <th className="py-1.5 px-2">Description</th>
+                                <th className="py-1.5 pl-2 text-right">Qty</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-900">
+                              {items.map((line) => (
+                                <tr key={line.id}>
+                                  <td className="py-1.5 pr-2 text-emerald-400 font-bold">{line.style_code}</td>
+                                  <td className="py-1.5 px-2 text-blue-400">{line.sku || "-"}</td>
+                                  <td className="py-1.5 px-2 text-slate-300 font-sans">
+                                    {line.description || "-"}
+                                  </td>
+                                  <td className="py-1.5 pl-2 text-right font-bold text-white">
+                                    {line.requested_qty}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
       </div>
     </div>
   );
