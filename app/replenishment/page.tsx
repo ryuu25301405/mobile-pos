@@ -102,24 +102,54 @@ export default function ReplenishmentFormPage() {
         }
       }
 
+      // Temporary lookup helpers only — actual style_code and sku values stay untouched with leading zeros
+      const normKey = (val: any) => String(val ?? "").trim().toLowerCase();
+      const stripZeros = (val: string) => val.replace(/^0+/, "") || val;
+
       const prodMap = new Map<string, any>();
       allProds.forEach((p) => {
-        if (p.style_code) prodMap.set(String(p.style_code).trim().toLowerCase(), p);
-        if (p.sku) prodMap.set(String(p.sku).trim().toLowerCase(), p);
+        const sc = normKey(p.style_code);
+        const sk = normKey(p.sku);
+        if (sc) {
+          prodMap.set(sc, p);
+          prodMap.set(stripZeros(sc), p);
+        }
+        if (sk) {
+          prodMap.set(sk, p);
+          prodMap.set(stripZeros(sk), p);
+        }
       });
 
       const enrichedInv: StoreInventoryItem[] = allInv.map((row) => {
-        const codeKey = String(row.style_code || "").trim().toLowerCase();
-        const skuKey = String(row.sku || "").trim().toLowerCase();
-        const matched = prodMap.get(codeKey) || prodMap.get(skuKey) || {};
+        const codeKey = normKey(row.style_code);
+        const skuKey = normKey(row.sku);
+        const matched =
+          prodMap.get(codeKey) ||
+          prodMap.get(stripZeros(codeKey)) ||
+          prodMap.get(skuKey) ||
+          prodMap.get(stripZeros(skuKey)) ||
+          {};
+
+        const resolvedName =
+          row.style_name ||
+          matched.style_name ||
+          matched.description ||
+          row.style_code;
+
+        const resolvedDesc =
+          row.description ||
+          matched.description ||
+          matched.style_name ||
+          row.style_code;
+
         return {
           id: String(row.id),
           store: String(row.store || "").trim(),
           style_code: String(row.style_code || "").trim(),
           sku: row.sku ? String(row.sku).trim() : null,
           current_stock: Number(row.current_stock) || 0,
-          style_name: row.style_name || matched.style_name || row.style_code,
-          description: row.description || matched.description || matched.style_name || row.style_code,
+          style_name: resolvedName,
+          description: resolvedDesc,
         };
       });
 
@@ -146,8 +176,8 @@ export default function ReplenishmentFormPage() {
         return (
           item.style_code.toLowerCase().includes(q) ||
           (item.sku && item.sku.toLowerCase().includes(q)) ||
-          (item.description && item.description.toLowerCase().includes(q)) ||
-          (item.style_name && item.style_name.toLowerCase().includes(q))
+          (item.style_name && item.style_name.toLowerCase().includes(q)) ||
+          (item.description && item.description.toLowerCase().includes(q))
         );
       })
       .slice(0, 25);
@@ -173,7 +203,7 @@ export default function ReplenishmentFormPage() {
         {
           style_code: selectedProduct.style_code,
           sku: selectedProduct.sku || "-",
-          description: selectedProduct.description || selectedProduct.style_name || selectedProduct.style_code,
+          description: selectedProduct.style_name || selectedProduct.description || selectedProduct.style_code,
           current_stock: selectedProduct.current_stock,
           requested_qty: itemQty,
         },
@@ -368,7 +398,7 @@ export default function ReplenishmentFormPage() {
                       <Search className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-slate-500" />
                       <input
                         type="text"
-                        placeholder="Style code, SKU, or desc..."
+                        placeholder="Style code, SKU, or product name..."
                         value={searchQuery}
                         onChange={(e) => {
                           setSearchQuery(e.target.value);
@@ -411,13 +441,15 @@ export default function ReplenishmentFormPage() {
                           key={p.id}
                           onClick={() => {
                             setSelectedProduct(p);
-                            setSearchQuery(`${p.style_code} — ${p.description}`);
+                            setSearchQuery(`${p.style_code} — ${p.style_name || p.description}`);
                           }}
                           className="px-2.5 py-2 hover:bg-slate-900 cursor-pointer flex items-center justify-between gap-2 text-[11px] font-mono"
                         >
                           <div className="truncate">
                             <span className="text-emerald-400 font-bold">{p.style_code}</span>
-                            <span className="text-slate-300 font-sans ml-1.5">{p.description}</span>
+                            <span className="text-slate-300 font-sans ml-1.5">
+                              {p.style_name || p.description}
+                            </span>
                           </div>
                           <span
                             className={`shrink-0 font-bold ${
@@ -439,7 +471,8 @@ export default function ReplenishmentFormPage() {
                 {selectedProduct && (
                   <div className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
                     <span className="truncate">
-                      <strong>{selectedProduct.style_code}</strong> • {selectedProduct.description}
+                      <strong>{selectedProduct.style_code}</strong> •{" "}
+                      {selectedProduct.style_name || selectedProduct.description}
                     </span>
                     <span className="shrink-0">Avail: {selectedProduct.current_stock}</span>
                   </div>
