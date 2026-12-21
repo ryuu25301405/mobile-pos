@@ -18,8 +18,21 @@ import {
   Boxes,
   Store,
   Sparkles,
-  History
+  History,
+  ClipboardList
 } from "lucide-react";
+
+function ReplenishmentQueue() {
+  return (
+    <section className="bg-slate-900/80 border-2 border-slate-800 rounded-3xl p-8 text-center shadow-2xl">
+      <ClipboardList className="h-8 w-8 mx-auto mb-3 text-sky-400" />
+      <h2 className="text-sm font-black text-white">Replenishment Requests</h2>
+      <p className="mt-2 text-xs text-slate-400">
+        The replenishment queue is unavailable because its component module is missing.
+      </p>
+    </section>
+  );
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -75,7 +88,7 @@ interface StockHistoryItem {
 }
 
 export default function AdminDashboardPage() {
-  const [activeTab, setActiveTab] = useState<"products" | "inventory" | "history">("products");
+  const [activeTab, setActiveTab] = useState<"products" | "inventory" | "history" | "replenishment">("products");
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStore, setSelectedStore] = useState("All Stores");
@@ -575,7 +588,14 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-end gap-2">
+          <Link
+            href="/replenishment"
+            className="bg-slate-950 hover:bg-slate-800 text-indigo-300 border border-indigo-500/40 font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center justify-center space-x-2 transition"
+          >
+            <ClipboardList className="h-4 w-4 shrink-0" />
+            <span>Replenishment Form</span>
+          </Link>
           <button
             onClick={() => setIsCreatingProduct(true)}
             className="w-full sm:w-auto bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black px-4 sm:px-5 py-2.5 rounded-2xl text-xs flex items-center justify-center space-x-2 transition shadow-xl shadow-emerald-500/20 cursor-pointer active:scale-95"
@@ -674,7 +694,7 @@ export default function AdminDashboardPage() {
 
       {/* Control Navigation & Filter Bar */}
       <section className="bg-slate-900/90 backdrop-blur-md border-2 border-slate-800 rounded-3xl p-3 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center sticky top-2 sm:top-4 z-30 shadow-2xl">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1">
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 flex-1">
           <button
             onClick={() => setActiveTab("products")}
             className={`py-2.5 px-4 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center space-x-2 border ${
@@ -710,36 +730,50 @@ export default function AdminDashboardPage() {
             <History className="h-4 w-4 shrink-0" />
             <span>Stock History Audit Log</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab("replenishment")}
+            className={`py-2.5 px-4 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center space-x-2 border ${
+              activeTab === "replenishment"
+                ? "bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-lg shadow-sky-600/20 border-sky-400/60 font-extrabold"
+                : "bg-slate-950/60 text-slate-400 hover:text-white border-slate-800 hover:bg-slate-800/60"
+            }`}
+          >
+            <ClipboardList className="h-4 w-4 shrink-0" />
+            <span>Replenishment Requests</span>
+          </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2.5 w-full lg:w-auto">
-          <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center space-x-2 w-full lg:w-72">
-            <Search className="h-4 w-4 text-slate-500 shrink-0" />
-            <input
-              type="text"
-              placeholder={activeTab === "products" ? "Search product, style, SKU..." : activeTab === "inventory" ? "Search store, style, SKU..." : "Search audit history logs..."}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
-            />
-          </div>
-
-          {activeTab === "inventory" && (
-            <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2 flex items-center w-full lg:w-64">
-              <select
-                value={selectedStore}
-                onChange={(e) => setSelectedStore(e.target.value)}
-                className="w-full bg-transparent text-xs font-black text-emerald-400 focus:outline-none cursor-pointer"
-              >
-                {STORES.map((store) => (
-                  <option key={store} value={store} className="bg-slate-900 text-white font-normal">
-                    {store}
-                  </option>
-                ))}
-              </select>
+        {activeTab !== "replenishment" && (
+          <div className="flex flex-col sm:flex-row gap-2.5 w-full lg:w-auto">
+            <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center space-x-2 w-full lg:w-72">
+              <Search className="h-4 w-4 text-slate-500 shrink-0" />
+              <input
+                type="text"
+                placeholder={activeTab === "products" ? "Search product, style, SKU..." : activeTab === "inventory" ? "Search store, style, SKU..." : "Search audit history logs..."}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+              />
             </div>
-          )}
-        </div>
+
+            {activeTab === "inventory" && (
+              <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2 flex items-center w-full lg:w-64">
+                <select
+                  value={selectedStore}
+                  onChange={(e) => setSelectedStore(e.target.value)}
+                  className="w-full bg-transparent text-xs font-black text-emerald-400 focus:outline-none cursor-pointer"
+                >
+                  {STORES.map((store) => (
+                    <option key={store} value={store} className="bg-slate-900 text-white font-normal">
+                      {store}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* TAB 1: PRODUCTS CATALOG CRUD TABLE */}
@@ -1119,6 +1153,11 @@ export default function AdminDashboardPage() {
             </>
           )}
         </section>
+      )}
+
+      {/* TAB 4: REPLENISHMENT REQUESTS QUEUE */}
+      {activeTab === "replenishment" && (
+        <ReplenishmentQueue />
       )}
 
       {/* CREATE PRODUCT MODAL */}
