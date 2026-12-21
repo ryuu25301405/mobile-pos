@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
-import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import {
   Boxes,
   Plus,
@@ -11,7 +12,7 @@ import {
   Search,
   CheckCircle2,
   Clock,
-  Download,
+  FileText,
   Loader2,
   ArrowLeft,
   ClipboardList,
@@ -286,26 +287,62 @@ export default function ReplenishmentPage() {
     }
   };
 
-  const handleExportExcel = (req: ReplenishmentRequest) => {
-    const rows = [
-      ["Store", "Style Code", "SKU", "Description", "Requested Qty", "Requested By", "Date", "Status"],
-      ...req.replenishment_request_items.map((item) => [
-        req.store,
+  const handleExportPDF = (req: ReplenishmentRequest) => {
+    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    const items = req.replenishment_request_items || [];
+    const totalPcs = items.reduce((sum, i) => sum + Number(i.requested_qty || 0), 0);
+    const createdDate = new Date(req.created_at).toLocaleString("en-PH");
+
+    // Header
+    doc.setFontSize(16);
+    doc.setTextColor(15, 23, 42);
+    doc.text("STOCK REPLENISHMENT REPORT", 14, 18);
+
+    doc.setFontSize(10);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Store: ${req.store}`, 14, 26);
+    doc.text(`Status: ${req.status}`, 14, 32);
+    doc.text(`Date Requested: ${createdDate}`, 14, 38);
+    if (req.requested_by) {
+      doc.text(`Requested By: ${req.requested_by}`, 14, 44);
+    }
+    if (req.notes) {
+      doc.text(`Notes: ${req.notes}`, 14, req.requested_by ? 50 : 44);
+    }
+
+    const tableStartY = req.requested_by && req.notes ? 56 : req.requested_by || req.notes ? 50 : 44;
+
+    // Line items table
+    autoTable(doc, {
+      startY: tableStartY,
+      head: [["#", "Style Code", "SKU", "Description", "Qty Requested"]],
+      body: items.map((item, idx) => [
+        idx + 1,
         item.style_code,
         item.sku || "-",
         item.description || "-",
         item.requested_qty,
-        req.requested_by || "-",
-        new Date(req.created_at).toLocaleDateString("en-PH"),
-        req.status,
       ]),
-    ];
+      foot: [["", "", "", "TOTAL PIECES", totalPcs]],
+      theme: "grid",
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: "bold" },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: "bold" },
+      styles: { fontSize: 9, cellPadding: 3 },
+      columnStyles: {
+        0: { halign: "center", cellWidth: 10 },
+        4: { halign: "right", cellWidth: 28 },
+      },
+    });
 
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Replenishment");
+    // Signature lines at the bottom
+    const finalY = (doc as any).lastAutoTable.finalY + 18;
+    doc.setFontSize(9);
+    doc.setTextColor(51, 65, 85);
+    doc.text("Prepared by: ________________________", 14, finalY);
+    doc.text("Approved / Received by: ________________________", 110, finalY);
+
     const safeStore = req.store.replace(/\s+/g, "_");
-    XLSX.writeFile(wb, `Replenishment_${safeStore}_${req.created_at.slice(0, 10)}.xlsx`);
+    doc.save(`Replenishment_${safeStore}_${req.created_at.slice(0, 10)}.pdf`);
   };
 
   const handleMarkDelivered = async (req: ReplenishmentRequest) => {
@@ -417,7 +454,7 @@ export default function ReplenishmentPage() {
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">Stock Replenishment</h1>
             <p className="text-xs text-slate-400">
-              Select a store, list products needing restock, export picklists, and mark deliveries complete
+              Select a store, list products needing restock, export PDF picklists, and mark deliveries complete
             </p>
           </div>
         </div>
@@ -720,11 +757,11 @@ export default function ReplenishmentPage() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleExportExcel(req)}
+                        onClick={() => handleExportPDF(req)}
                         className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer"
                       >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Export Excel</span>
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Export PDF</span>
                       </button>
 
                       {req.status === "PENDING" && (
