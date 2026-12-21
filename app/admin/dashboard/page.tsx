@@ -389,7 +389,7 @@ export default function AdminDashboardPage() {
   };
 
   const handleExportPDF = (req: ReplenishmentRequest) => {
-    const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
     const items = req.replenishment_request_items || [];
     const totalPcs = items.reduce((sum, i) => sum + Number(i.requested_qty || 0), 0);
     const createdDate = new Date(req.created_at).toLocaleString("en-PH");
@@ -412,7 +412,17 @@ export default function AdminDashboardPage() {
 
     autoTable(doc, {
       startY: tableStartY,
-      head: [["#", "Style Code", "SKU", "Product Name", "Size", "Color", "Qty"]],
+      head: [[
+        "#",
+        "Style Code",
+        "SKU",
+        "Product Name",
+        "Size",
+        "Color",
+        "Qty",
+        "Warehouse Quantity",
+        "Packing Quantity",
+      ]],
       body: items.map((item, idx) => [
         idx + 1,
         item.style_code,
@@ -421,15 +431,19 @@ export default function AdminDashboardPage() {
         item.size || "-",
         item.color || "-",
         item.requested_qty,
+        "", // blank for manual write-in
+        "", // blank for manual write-in
       ]),
-      foot: [["", "", "", "", "", "TOTAL", totalPcs]],
+      foot: [["", "", "", "", "", "TOTAL", totalPcs, "", ""]],
       theme: "grid",
       headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: "bold" },
       footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: "bold" },
-      styles: { fontSize: 8.5, cellPadding: 2.5 },
+      styles: { fontSize: 8.5, cellPadding: 3, minCellHeight: 9 },
       columnStyles: {
-        0: { halign: "center", cellWidth: 8 },
+        0: { halign: "center", cellWidth: 10 },
         6: { halign: "right", cellWidth: 18 },
+        7: { halign: "center", cellWidth: 36 },
+        8: { halign: "center", cellWidth: 36 },
       },
     });
 
@@ -437,7 +451,7 @@ export default function AdminDashboardPage() {
     doc.setFontSize(9);
     doc.setTextColor(51, 65, 85);
     doc.text("Prepared by: ________________________", 14, finalY);
-    doc.text("Approved / Received by: ________________________", 110, finalY);
+    doc.text("Approved / Received by: ________________________", 140, finalY);
 
     const safeStore = req.store.replace(/\s+/g, "_");
     doc.save(`${trackingId}_${safeStore}_${req.created_at.slice(0, 10)}.pdf`);
@@ -1347,23 +1361,77 @@ export default function AdminDashboardPage() {
               <div><label className="text-[10px] font-bold uppercase text-slate-400">SKU *</label><input type="text" required value={newProductForm.sku} onChange={(e) => setNewProductForm({ ...newProductForm, sku: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono" /></div>
               <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Style Name *</label><input type="text" required value={newProductForm.style_name} onChange={(e) => setNewProductForm({ ...newProductForm, style_name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" /></div>
               <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Description</label><textarea rows={2} value={newProductForm.description} onChange={(e) => setNewProductForm({ ...newProductForm, description: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white resize-none" /></div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-slate-400">Category</label>
-                <input type="text" value={newProductForm.category} onChange={(e) => setNewProductForm({ ...newProductForm, category: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" />
-              </div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-slate-400">Department</label>
-                <input type="text" value={newProductForm.department} onChange={(e) => setNewProductForm({ ...newProductForm, department: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" />
-              </div>
-              <div><label className="text-[10px] font-bold uppercase text-slate-400">Color</label><input type="text" value={newProductForm.color} onChange={(e) => setNewProductForm({ ...newProductForm, color: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" /></div>
-              <div><label className="text-[10px] font-bold uppercase text-slate-400">Size</label><input type="text" value={newProductForm.size} onChange={(e) => setNewProductForm({ ...newProductForm, size: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" /></div>
-              <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Price</label><input type="number" min="0" step="0.01" value={newProductForm.price} onChange={(e) => setNewProductForm({ ...newProductForm, price: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" /></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Category</label><select value={newProductForm.category} onChange={(e) => setNewProductForm({ ...newProductForm, category: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="">Select...</option>{availableCategories.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Department</label><select value={newProductForm.department} onChange={(e) => setNewProductForm({ ...newProductForm, department: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="">Select...</option>{availableDepartments.map((d) => <option key={d} value={d}>{d}</option>)}</select></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Color</label><select value={newProductForm.color} onChange={(e) => setNewProductForm({ ...newProductForm, color: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="">Select...</option>{availableColors.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Size</label><select value={newProductForm.size} onChange={(e) => setNewProductForm({ ...newProductForm, size: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="">Select...</option>{availableSizes.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+              <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Price (₱) *</label><input type="number" step="0.01" required value={newProductForm.price} onChange={(e) => setNewProductForm({ ...newProductForm, price: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono font-bold" /></div>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setIsCreatingProduct(false)} className="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 text-xs font-bold hover:bg-slate-800 cursor-pointer">Cancel</button>
-              <button type="submit" disabled={isCreatingLoading} className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-black cursor-pointer">
-                {isCreatingLoading ? "Creating..." : "Create Product"}
-              </button>
+            <div className="pt-3 flex justify-end gap-2 border-t-2 border-slate-800">
+              <button type="button" onClick={() => setIsCreatingProduct(false)} className="bg-slate-950 hover:bg-slate-800 text-slate-300 font-bold px-4 py-2.5 rounded-xl text-xs border border-slate-800 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={isCreatingLoading} className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold px-6 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer"><PlusCircle className="h-4 w-4" /><span>Save Product</span></button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* EDIT PRODUCT MODAL */}
+      {editingProduct && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={handleSaveProductEdit} className="bg-slate-900 border-2 border-slate-800 rounded-3xl w-full max-w-xl p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+            <div className="flex items-center justify-between border-b-2 border-slate-800 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-3 py-0.5 rounded-full">Catalog Editor</span>
+                <h3 className="text-lg font-black text-white mt-1">Edit Product Record</h3>
+              </div>
+              <button type="button" onClick={() => setEditingProduct(null)} className="text-slate-400 hover:text-white p-2 rounded-2xl hover:bg-slate-800 cursor-pointer"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-h-[60vh] overflow-y-auto pr-1">
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Style Code</label><input type="text" required value={editingProduct.style_code} onChange={(e) => setEditingProduct({ ...editingProduct, style_code: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono" /></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">SKU</label><input type="text" required value={editingProduct.sku} onChange={(e) => setEditingProduct({ ...editingProduct, sku: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono" /></div>
+              <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Style Name</label><input type="text" required value={editingProduct.style_name} onChange={(e) => setEditingProduct({ ...editingProduct, style_name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white" /></div>
+              <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Description</label><textarea rows={2} value={editingProduct.description || ""} onChange={(e) => setEditingProduct({ ...editingProduct, description: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white resize-none" /></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Category</label><select value={editingProduct.category || ""} onChange={(e) => setEditingProduct({ ...editingProduct, category: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="-">Select...</option>{availableCategories.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Department</label><select value={editingProduct.department || ""} onChange={(e) => setEditingProduct({ ...editingProduct, department: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="-">Select...</option>{availableDepartments.map((d) => <option key={d} value={d}>{d}</option>)}</select></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Color</label><select value={editingProduct.color || ""} onChange={(e) => setEditingProduct({ ...editingProduct, color: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="-">Select...</option>{availableColors.map((c) => <option key={c} value={c}>{c}</option>)}</select></div>
+              <div><label className="text-[10px] font-bold uppercase text-slate-400">Size</label><select value={editingProduct.size || ""} onChange={(e) => setEditingProduct({ ...editingProduct, size: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white"><option value="-">Select...</option>{availableSizes.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+              <div className="sm:col-span-2"><label className="text-[10px] font-bold uppercase text-slate-400">Price (₱)</label><input type="number" step="0.01" required value={editingProduct.price} onChange={(e) => setEditingProduct({ ...editingProduct, price: Number(e.target.value) })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono font-bold" /></div>
+            </div>
+            <div className="pt-3 flex justify-end gap-2 border-t-2 border-slate-800">
+              <button type="button" onClick={() => setEditingProduct(null)} className="bg-slate-950 hover:bg-slate-800 text-slate-300 font-bold px-4 py-2.5 rounded-xl text-xs border border-slate-800 cursor-pointer">Cancel</button>
+              <button type="submit" className="bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold px-6 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer"><Save className="h-4 w-4" /><span>Save Changes</span></button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* UPDATE LIVE STOCK MODAL */}
+      {editingStockItem && (
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <form onSubmit={handleSaveStockEdit} className="bg-slate-900 border-2 border-slate-800 rounded-3xl w-full max-w-md p-5 sm:p-6 space-y-4 shadow-2xl my-auto">
+            <div className="flex items-center justify-between border-b-2 border-slate-800 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 bg-amber-500/10 border border-amber-500/20 px-3 py-0.5 rounded-full">Stock Adjuster</span>
+                <h3 className="text-lg font-black text-white mt-1">Update Live On-Hand Stock</h3>
+              </div>
+              <button type="button" onClick={() => setEditingStockItem(null)} className="text-slate-400 hover:text-white p-2 rounded-2xl hover:bg-slate-800 cursor-pointer"><X className="h-5 w-5" /></button>
+            </div>
+            {stockModalError && (
+              <div className="bg-rose-500/10 border border-rose-500/40 text-rose-300 p-3 rounded-xl text-xs font-bold">{stockModalError}</div>
+            )}
+            <div className="space-y-2 font-mono text-xs text-slate-300 bg-slate-950 p-4 rounded-2xl border border-slate-800">
+              <div className="flex justify-between"><span className="text-slate-500">Store:</span><span className="text-emerald-400 font-bold">{editingStockItem.store}</span></div>
+              <div className="flex justify-between"><span className="text-slate-500">Product:</span><span className="text-white font-bold truncate max-w-[200px]">{editingStockItem.style_name}</span></div>
+              <div className="flex justify-between"><span className="text-slate-500">Style / SKU:</span><span className="text-blue-400">{editingStockItem.style_code} ({editingStockItem.sku || "-"})</span></div>
+              <div className="flex justify-between"><span className="text-slate-500">Current:</span><span className="text-amber-400 font-bold">{editingStockItem.current_stock} pcs</span></div>
+            </div>
+            <div>
+              <label className="text-xs font-bold uppercase text-slate-400">New Live On-Hand Quantity (pcs) *</label>
+              <input type="number" min="0" required value={newStockValue} onChange={(e) => setNewStockValue(e.target.value)} className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-lg text-emerald-400 font-mono font-black text-center" />
+            </div>
+            <div className="pt-3 flex justify-end gap-2 border-t-2 border-slate-800">
+              <button type="button" onClick={() => setEditingStockItem(null)} disabled={isUpdatingStock} className="bg-slate-950 hover:bg-slate-800 text-slate-300 font-bold px-4 py-2.5 rounded-xl text-xs border border-slate-800 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={isUpdatingStock} className="bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-extrabold px-6 py-2.5 rounded-xl text-xs flex items-center gap-2 cursor-pointer"><Save className="h-4 w-4" /><span>{isUpdatingStock ? "Updating..." : "Update Stock"}</span></button>
             </div>
           </form>
         </div>
