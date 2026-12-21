@@ -400,6 +400,24 @@ export default function InventoryMonitoringPage() {
     return restockStyleCode.trim().length > 0 && !matchedRestockProduct;
   }, [restockStyleCode, matchedRestockProduct]);
 
+  const isMissingInRestockStore = useMemo(() => {
+    const code = restockStyleCode.trim().toLowerCase();
+    if (!code) return false;
+    const targetStore = restockStore.trim().toLowerCase();
+    const resolvedCode = matchedRestockProduct
+      ? String(matchedRestockProduct.style_code).trim().toLowerCase()
+      : code;
+
+    return !items.some(
+      (i) =>
+        i.store.toLowerCase().trim() === targetStore &&
+        (i.style_code.toLowerCase().trim() === resolvedCode ||
+          (i.sku && i.sku.toLowerCase().trim() === code))
+    );
+  }, [restockStyleCode, restockStore, matchedRestockProduct, items]);
+
+  const canAllowZeroQty = isNewRestockProduct || isMissingInRestockStore;
+
   const resetRestockForm = () => {
     setRestockStyleCode("");
     setRestockSku("");
@@ -520,7 +538,7 @@ export default function InventoryMonitoringPage() {
   );
 
   // =========================================================================
-  // SINGLE DELIVERY SUBMIT (WITH AUTO-CREATE PRODUCT + SCANNED_LOGS SYNC)
+  // SINGLE DELIVERY SUBMIT (ALLOWS 0 QTY FOR NEW OR STORE-MISSING PRODUCTS)
   // =========================================================================
   const handleRestockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -537,6 +555,16 @@ export default function InventoryMonitoringPage() {
         ? String(matchedRestockProduct.sku).trim()
         : null;
       const qtyNum = Number(restockQty);
+
+      if (isNaN(qtyNum) || qtyNum < (canAllowZeroQty ? 0 : 1)) {
+        alert(
+          canAllowZeroQty
+            ? "Quantity must be 0 or greater."
+            : "Quantity must be at least 1 for products already in this store."
+        );
+        setRestockSubmitting(false);
+        return;
+      }
 
       let overrideProdDetails:
         | {
@@ -623,19 +651,21 @@ export default function InventoryMonitoringPage() {
         if (insertErr) throw insertErr;
       }
 
-      // Log delivery transaction to scanned_logs so QlikView reflects it
-      const deliveryLogRow = buildDeliveryScannedLog(
-        restockStore,
-        codeStr,
-        skuStr,
-        qtyNum,
-        now,
-        existing,
-        overrideProdDetails
-      );
-      const { error: logErr } = await supabase.from("scanned_logs").insert(deliveryLogRow);
-      if (logErr) {
-        console.error("Failed to insert single delivery log:", logErr);
+      // Only log delivery transaction to scanned_logs when qty > 0
+      if (qtyNum > 0) {
+        const deliveryLogRow = buildDeliveryScannedLog(
+          restockStore,
+          codeStr,
+          skuStr,
+          qtyNum,
+          now,
+          existing,
+          overrideProdDetails
+        );
+        const { error: logErr } = await supabase.from("scanned_logs").insert(deliveryLogRow);
+        if (logErr) {
+          console.error("Failed to insert single delivery log:", logErr);
+        }
       }
 
       setIsRestockOpen(false);
@@ -2032,7 +2062,7 @@ export default function InventoryMonitoringPage() {
         </div>
       )}
 
-      {/* SINGLE DELIVERY MODAL (WITH AUTO-CREATE NEW PRODUCT) */}
+      {/* SINGLE DELIVERY MODAL (WITH AUTO-CREATE NEW PRODUCT & 0 QTY SUPPORT) */}
       {isRestockOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div
@@ -2228,12 +2258,19 @@ export default function InventoryMonitoringPage() {
                 <label className="block text-xs font-bold text-slate-400 uppercase mb-1.5">Quantity to Add *</label>
                 <input
                   type="number"
-                  min={1}
+                  min={canAllowZeroQty ? 0 : 1}
                   required
                   value={restockQty}
                   onChange={(e) => setRestockQty(Number(e.target.value))}
                   className="w-full bg-slate-950 border border-slate-700 text-xs px-3 py-2.5 rounded-xl text-white font-mono font-bold focus:outline-none focus:border-indigo-500"
                 />
+                {canAllowZeroQty && (
+                  <p className="text-[11px] text-amber-300/90 mt-1">
+                    {isNewRestockProduct
+                      ? "New product — you can save with 0 quantity."
+                      : `Not yet available in ${restockStore} — you can save with 0 quantity.`}
+                  </p>
+                )}
               </div>
 
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
