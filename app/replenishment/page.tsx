@@ -34,12 +34,16 @@ interface StoreInventoryItem {
   current_stock: number;
   style_name?: string;
   description?: string;
+  size?: string;
+  color?: string;
 }
 
 interface DraftLineItem {
   style_code: string;
   sku: string;
   description: string;
+  size: string;
+  color: string;
   current_stock: number;
   requested_qty: number;
 }
@@ -58,6 +62,8 @@ export default function ReplenishmentFormPage() {
   const [notes, setNotes] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedProduct, setSelectedProduct] = useState<StoreInventoryItem | null>(null);
+  const [itemSize, setItemSize] = useState<string>("");
+  const [itemColor, setItemColor] = useState<string>("");
   const [itemQty, setItemQty] = useState<number>(10);
   const [draftItems, setDraftItems] = useState<DraftLineItem[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -150,6 +156,8 @@ export default function ReplenishmentFormPage() {
           current_stock: Number(row.current_stock) || 0,
           style_name: resolvedName,
           description: resolvedDesc,
+          size: row.size || matched.size || "",
+          color: row.color || matched.color || "",
         };
       });
 
@@ -183,12 +191,25 @@ export default function ReplenishmentFormPage() {
       .slice(0, 25);
   }, [inventory, selectedStore, searchQuery]);
 
+  const handleSelectProduct = (p: StoreInventoryItem) => {
+    setSelectedProduct(p);
+    setSearchQuery(`${p.style_code} — ${p.style_name || p.description}`);
+    setItemSize(p.size && p.size !== "-" ? p.size : "");
+    setItemColor(p.color && p.color !== "-" ? p.color : "");
+  };
+
   const handleAddDraftItem = () => {
     if (!selectedProduct || itemQty <= 0) return;
 
+    const cleanSize = itemSize.trim();
+    const cleanColor = itemColor.trim();
+
     setDraftItems((prev) => {
       const existingIdx = prev.findIndex(
-        (d) => d.style_code.toLowerCase() === selectedProduct.style_code.toLowerCase()
+        (d) =>
+          d.style_code.toLowerCase() === selectedProduct.style_code.toLowerCase() &&
+          d.size.toLowerCase() === cleanSize.toLowerCase() &&
+          d.color.toLowerCase() === cleanColor.toLowerCase()
       );
       if (existingIdx !== -1) {
         const updated = [...prev];
@@ -204,6 +225,8 @@ export default function ReplenishmentFormPage() {
           style_code: selectedProduct.style_code,
           sku: selectedProduct.sku || "-",
           description: selectedProduct.style_name || selectedProduct.description || selectedProduct.style_code,
+          size: cleanSize,
+          color: cleanColor,
           current_stock: selectedProduct.current_stock,
           requested_qty: itemQty,
         },
@@ -212,14 +235,20 @@ export default function ReplenishmentFormPage() {
 
     setSelectedProduct(null);
     setSearchQuery("");
+    setItemSize("");
+    setItemColor("");
     setItemQty(10);
   };
 
-  const handleUpdateDraftQty = (index: number, newQty: number) => {
-    if (newQty <= 0) return;
+  const handleUpdateDraftField = (
+    index: number,
+    field: "size" | "color" | "requested_qty",
+    value: string | number
+  ) => {
+    if (field === "requested_qty" && Number(value) <= 0) return;
     setDraftItems((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], requested_qty: newQty };
+      updated[index] = { ...updated[index], [field]: value };
       return updated;
     });
   };
@@ -255,6 +284,8 @@ export default function ReplenishmentFormPage() {
         style_code: item.style_code,
         sku: item.sku !== "-" ? item.sku : null,
         description: item.description,
+        size: item.size || null,
+        color: item.color || null,
         requested_qty: item.requested_qty,
       }));
 
@@ -439,10 +470,7 @@ export default function ReplenishmentFormPage() {
                       matchingProducts.map((p) => (
                         <div
                           key={p.id}
-                          onClick={() => {
-                            setSelectedProduct(p);
-                            setSearchQuery(`${p.style_code} — ${p.style_name || p.description}`);
-                          }}
+                          onClick={() => handleSelectProduct(p)}
                           className="px-2.5 py-2 hover:bg-slate-900 cursor-pointer flex items-center justify-between gap-2 text-[11px] font-mono"
                         >
                           <div className="truncate">
@@ -469,12 +497,41 @@ export default function ReplenishmentFormPage() {
                 )}
 
                 {selectedProduct && (
-                  <div className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
-                    <span className="truncate">
-                      <strong>{selectedProduct.style_code}</strong> •{" "}
-                      {selectedProduct.style_name || selectedProduct.description}
-                    </span>
-                    <span className="shrink-0">Avail: {selectedProduct.current_stock}</span>
+                  <div className="space-y-2.5 pt-1">
+                    <div className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        <strong>{selectedProduct.style_code}</strong> •{" "}
+                        {selectedProduct.style_name || selectedProduct.description}
+                      </span>
+                      <span className="shrink-0">Avail: {selectedProduct.current_stock}</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                          Size
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 34B, M, L"
+                          value={itemSize}
+                          onChange={(e) => setItemSize(e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-800 text-xs px-2.5 py-1.5 rounded-lg text-white font-mono focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                          Color
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Black, Beige"
+                          value={itemColor}
+                          onChange={(e) => setItemColor(e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-800 text-xs px-2.5 py-1.5 rounded-lg text-white focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
               </>
@@ -492,16 +549,35 @@ export default function ReplenishmentFormPage() {
                 {draftItems.map((item, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-slate-900/50 text-xs"
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-slate-900/50 text-xs"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 font-mono">
-                        <span className="text-emerald-400 font-bold text-[11px]">{item.style_code}</span>
-                        {item.sku !== "-" && (
-                          <span className="text-blue-400 text-[10px]">({item.sku})</span>
-                        )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div>
+                        <div className="flex items-center gap-1.5 font-mono">
+                          <span className="text-emerald-400 font-bold text-[11px]">{item.style_code}</span>
+                          {item.sku !== "-" && (
+                            <span className="text-blue-400 text-[10px]">({item.sku})</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-300 truncate">{item.description}</p>
                       </div>
-                      <p className="text-[11px] text-slate-300 truncate">{item.description}</p>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          placeholder="Size"
+                          value={item.size}
+                          onChange={(e) => handleUpdateDraftField(idx, "size", e.target.value)}
+                          className="w-20 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded text-[10px] text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Color"
+                          value={item.color}
+                          onChange={(e) => handleUpdateDraftField(idx, "color", e.target.value)}
+                          className="w-24 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded text-[10px] text-slate-200 focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -509,7 +585,9 @@ export default function ReplenishmentFormPage() {
                         type="number"
                         min={1}
                         value={item.requested_qty}
-                        onChange={(e) => handleUpdateDraftQty(idx, Number(e.target.value))}
+                        onChange={(e) =>
+                          handleUpdateDraftField(idx, "requested_qty", Number(e.target.value))
+                        }
                         className="w-14 bg-slate-900 border border-slate-700 px-1.5 py-1 rounded-md text-center text-white font-mono text-xs font-bold"
                       />
                       <button
