@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   ClipboardList,
   PackageCheck,
+  CheckSquare,
 } from "lucide-react";
 
 const STORES = [
@@ -61,6 +62,7 @@ interface ReplenishmentRequestItem {
 
 interface ReplenishmentRequest {
   id: string;
+  tracking_no: number | null;
   store: string;
   requested_by: string | null;
   notes: string | null;
@@ -70,13 +72,18 @@ interface ReplenishmentRequest {
   replenishment_request_items: ReplenishmentRequestItem[];
 }
 
+const formatTrackingId = (trackingNo: number | null | undefined) => {
+  if (!trackingNo) return "RPL-0000";
+  return `RPL-${String(trackingNo).padStart(4, "0")}`;
+};
+
 export default function ReplenishmentPage() {
   const [inventory, setInventory] = useState<StoreInventoryItem[]>([]);
   const [requests, setRequests] = useState<ReplenishmentRequest[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   // Form States
-  const [selectedStore, setSelectedStore] = useState<string>(STORES[2]); // Metro Gaisano Mandaue default
+  const [selectedStore, setSelectedStore] = useState<string>(STORES[2]);
   const [requestedBy, setRequestedBy] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -85,15 +92,16 @@ export default function ReplenishmentPage() {
   const [draftItems, setDraftItems] = useState<DraftLineItem[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Queue Filter States
+  // Queue Filter & Multi-Select States
   const [filterStore, setFilterStore] = useState<string>("All Stores");
   const [filterStatus, setFilterStatus] = useState<"ALL" | "PENDING" | "COMPLETED">("ALL");
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkCompleting, setBulkCompleting] = useState<boolean>(false);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. Fetch store_inventory (paginated)
       let allInv: any[] = [];
       let page = 0;
       let more = true;
@@ -112,7 +120,6 @@ export default function ReplenishmentPage() {
         }
       }
 
-      // 2. Fetch products master for descriptions & SRP
       let allProds: any[] = [];
       let prodPage = 0;
       let moreProds = true;
@@ -155,7 +162,6 @@ export default function ReplenishmentPage() {
 
       setInventory(enrichedInv);
 
-      // 3. Fetch replenishment requests + line items
       const { data: reqData, error: reqErr } = await supabase
         .from("replenishment_requests")
         .select("*, replenishment_request_items(*)")
@@ -174,7 +180,6 @@ export default function ReplenishmentPage() {
     fetchData();
   }, [fetchData]);
 
-  // Filter product picker by selected store and search input
   const matchingProducts = useMemo(() => {
     const storeNorm = selectedStore.toLowerCase().trim();
     const q = searchQuery.toLowerCase().trim();
@@ -278,7 +283,9 @@ export default function ReplenishmentPage() {
       setRequestedBy("");
       setNotes("");
       await fetchData();
-      alert(`Replenishment request submitted for ${selectedStore}!`);
+      alert(
+        `Replenishment request ${formatTrackingId(reqHeader.tracking_no)} submitted for ${selectedStore}!`
+      );
     } catch (err: any) {
       console.error("Failed to submit replenishment request:", err);
       alert(err?.message || "Failed to submit replenishment request.");
@@ -292,27 +299,27 @@ export default function ReplenishmentPage() {
     const items = req.replenishment_request_items || [];
     const totalPcs = items.reduce((sum, i) => sum + Number(i.requested_qty || 0), 0);
     const createdDate = new Date(req.created_at).toLocaleString("en-PH");
+    const trackingId = formatTrackingId(req.tracking_no);
 
-    // Header
     doc.setFontSize(16);
     doc.setTextColor(15, 23, 42);
     doc.text("STOCK REPLENISHMENT REPORT", 14, 18);
 
     doc.setFontSize(10);
     doc.setTextColor(71, 85, 105);
-    doc.text(`Store: ${req.store}`, 14, 26);
-    doc.text(`Status: ${req.status}`, 14, 32);
-    doc.text(`Date Requested: ${createdDate}`, 14, 38);
+    doc.text(`Tracking ID: ${trackingId}`, 14, 26);
+    doc.text(`Store: ${req.store}`, 14, 32);
+    doc.text(`Status: ${req.status}`, 14, 38);
+    doc.text(`Date Requested: ${createdDate}`, 14, 44);
     if (req.requested_by) {
-      doc.text(`Requested By: ${req.requested_by}`, 14, 44);
+      doc.text(`Requested By: ${req.requested_by}`, 14, 50);
     }
     if (req.notes) {
-      doc.text(`Notes: ${req.notes}`, 14, req.requested_by ? 50 : 44);
+      doc.text(`Notes: ${req.notes}`, 14, req.requested_by ? 56 : 50);
     }
 
-    const tableStartY = req.requested_by && req.notes ? 56 : req.requested_by || req.notes ? 50 : 44;
+    const tableStartY = req.requested_by && req.notes ? 62 : req.requested_by || req.notes ? 56 : 50;
 
-    // Line items table
     autoTable(doc, {
       startY: tableStartY,
       head: [["#", "Style Code", "SKU", "Description", "Qty Requested"]],
@@ -334,7 +341,6 @@ export default function ReplenishmentPage() {
       },
     });
 
-    // Signature lines at the bottom
     const finalY = (doc as any).lastAutoTable.finalY + 18;
     doc.setFontSize(9);
     doc.setTextColor(51, 65, 85);
@@ -342,96 +348,127 @@ export default function ReplenishmentPage() {
     doc.text("Approved / Received by: ________________________", 110, finalY);
 
     const safeStore = req.store.replace(/\s+/g, "_");
-    doc.save(`Replenishment_${safeStore}_${req.created_at.slice(0, 10)}.pdf`);
+    doc.save(`${trackingId}_${safeStore}_${req.created_at.slice(0, 10)}.pdf`);
+  };
+
+  // Shared helper to complete one request and update inventory + scanned_logs
+  const completeSingleRequest = async (req: ReplenishmentRequest) => {
+    const now = new Date().toISOString();
+    const logsToInsert: any[] = [];
+
+    for (const line of req.replenishment_request_items) {
+      const { data: existing } = await supabase
+        .from("store_inventory")
+        .select("*")
+        .eq("store", req.store)
+        .eq("style_code", line.style_code)
+        .maybeSingle();
+
+      const qty = Number(line.requested_qty) || 0;
+
+      if (existing) {
+        await supabase
+          .from("store_inventory")
+          .update({
+            initial_stock: (Number(existing.initial_stock) || 0) + qty,
+            current_stock: (Number(existing.current_stock) || 0) + qty,
+            last_replenished_at: now,
+          })
+          .eq("id", existing.id);
+      } else {
+        await supabase.from("store_inventory").insert({
+          store: req.store,
+          style_code: line.style_code,
+          sku: line.sku,
+          initial_stock: qty,
+          current_stock: qty,
+          safety_stock: 5,
+          last_replenished_at: now,
+        });
+      }
+
+      const matchedInv = inventory.find(
+        (i) =>
+          i.store.toLowerCase() === req.store.toLowerCase() &&
+          i.style_code.toLowerCase() === line.style_code.toLowerCase()
+      );
+      const unitPrice = matchedInv?.price || 0;
+
+      logsToInsert.push({
+        store: req.store,
+        transaction_mode: "delivery",
+        style_code: line.style_code,
+        sku: line.sku || matchedInv?.sku || "-",
+        style_name: matchedInv?.style_name || line.style_code,
+        description: line.description || matchedInv?.description || line.style_code,
+        color: "-",
+        size: "-",
+        department: "General",
+        price: unitPrice,
+        quantity: qty,
+        revenue: unitPrice * qty,
+        scanned_at: now,
+      });
+    }
+
+    if (logsToInsert.length > 0) {
+      await supabase.from("scanned_logs").insert(logsToInsert);
+    }
+
+    const { error: statusErr } = await supabase
+      .from("replenishment_requests")
+      .update({
+        status: "COMPLETED",
+        completed_at: now,
+      })
+      .eq("id", req.id);
+
+    if (statusErr) throw statusErr;
   };
 
   const handleMarkDelivered = async (req: ReplenishmentRequest) => {
+    const trackingId = formatTrackingId(req.tracking_no);
     const confirmed = confirm(
-      `Mark this request for ${req.store} as DELIVERED?\nThis will add the requested quantities to store_inventory and log deliveries in scanned_logs.`
+      `Mark ${trackingId} (${req.store}) as COMPLETED / DELIVERED?\nThis will add the requested quantities to store_inventory and log deliveries in scanned_logs.`
     );
     if (!confirmed) return;
 
     setProcessingId(req.id);
     try {
-      const now = new Date().toISOString();
-      const logsToInsert: any[] = [];
-
-      for (const line of req.replenishment_request_items) {
-        const { data: existing } = await supabase
-          .from("store_inventory")
-          .select("*")
-          .eq("store", req.store)
-          .eq("style_code", line.style_code)
-          .maybeSingle();
-
-        const qty = Number(line.requested_qty) || 0;
-
-        if (existing) {
-          await supabase
-            .from("store_inventory")
-            .update({
-              initial_stock: (Number(existing.initial_stock) || 0) + qty,
-              current_stock: (Number(existing.current_stock) || 0) + qty,
-              last_replenished_at: now,
-            })
-            .eq("id", existing.id);
-        } else {
-          await supabase.from("store_inventory").insert({
-            store: req.store,
-            style_code: line.style_code,
-            sku: line.sku,
-            initial_stock: qty,
-            current_stock: qty,
-            safety_stock: 5,
-            last_replenished_at: now,
-          });
-        }
-
-        const matchedInv = inventory.find(
-          (i) =>
-            i.store.toLowerCase() === req.store.toLowerCase() &&
-            i.style_code.toLowerCase() === line.style_code.toLowerCase()
-        );
-        const unitPrice = matchedInv?.price || 0;
-
-        logsToInsert.push({
-          store: req.store,
-          transaction_mode: "delivery",
-          style_code: line.style_code,
-          sku: line.sku || matchedInv?.sku || "-",
-          style_name: matchedInv?.style_name || line.style_code,
-          description: line.description || matchedInv?.description || line.style_code,
-          color: "-",
-          size: "-",
-          department: "General",
-          price: unitPrice,
-          quantity: qty,
-          revenue: unitPrice * qty,
-          scanned_at: now,
-        });
-      }
-
-      if (logsToInsert.length > 0) {
-        await supabase.from("scanned_logs").insert(logsToInsert);
-      }
-
-      const { error: statusErr } = await supabase
-        .from("replenishment_requests")
-        .update({
-          status: "COMPLETED",
-          completed_at: now,
-        })
-        .eq("id", req.id);
-
-      if (statusErr) throw statusErr;
-
+      await completeSingleRequest(req);
+      setSelectedIds((prev) => prev.filter((id) => id !== req.id));
       await fetchData();
-      alert(`Delivered! Inventory updated for ${req.store}.`);
+      alert(`${trackingId} marked as COMPLETED! Inventory updated for ${req.store}.`);
     } catch (err: any) {
       console.error("Failed to mark as delivered:", err);
       alert(err?.message || "Failed to update inventory for this request.");
     } finally {
       setProcessingId(null);
+    }
+  };
+
+  const handleBulkCompleteSelected = async () => {
+    const targets = requests.filter((r) => selectedIds.includes(r.id) && r.status === "PENDING");
+    if (targets.length === 0) return;
+
+    const confirmed = confirm(
+      `Mark ${targets.length} selected replenishment request(s) as COMPLETED?\nThis will update store_inventory and log deliveries in scanned_logs for each one.`
+    );
+    if (!confirmed) return;
+
+    setBulkCompleting(true);
+    try {
+      for (const req of targets) {
+        await completeSingleRequest(req);
+      }
+      setSelectedIds([]);
+      await fetchData();
+      alert(`${targets.length} replenishment request(s) marked as COMPLETED.`);
+    } catch (err: any) {
+      console.error("Bulk completion failed:", err);
+      alert(err?.message || "One or more requests failed to complete.");
+    } finally {
+      setBulkCompleting(false);
     }
   };
 
@@ -442,6 +479,27 @@ export default function ReplenishmentPage() {
       return true;
     });
   }, [requests, filterStore, filterStatus]);
+
+  const pendingInView = useMemo(
+    () => filteredRequests.filter((r) => r.status === "PENDING"),
+    [filteredRequests]
+  );
+
+  const allPendingSelected =
+    pendingInView.length > 0 && pendingInView.every((r) => selectedIds.includes(r.id));
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAllPending = () => {
+    if (allPendingSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !pendingInView.some((r) => r.id === id)));
+    } else {
+      const idsToAdd = pendingInView.map((r) => r.id);
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...idsToAdd])));
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 space-y-6 flex flex-col">
@@ -679,7 +737,37 @@ export default function ReplenishmentPage() {
       {/* REQUESTS QUEUE */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
-          <h2 className="text-sm font-bold text-white uppercase tracking-wide">Replenishment Requests</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-bold text-white uppercase tracking-wide">Replenishment Requests</h2>
+
+            {pendingInView.length > 0 && (
+              <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none bg-slate-950 border border-slate-800 px-2.5 py-1.5 rounded-lg">
+                <input
+                  type="checkbox"
+                  checked={allPendingSelected}
+                  onChange={toggleSelectAllPending}
+                  className="rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0"
+                />
+                <span>Select All Pending ({pendingInView.length})</span>
+              </label>
+            )}
+
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                disabled={bulkCompleting}
+                onClick={handleBulkCompleteSelected}
+                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-xs cursor-pointer"
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>
+                  {bulkCompleting
+                    ? "Completing..."
+                    : `Mark Selected as Completed (${selectedIds.length})`}
+                </span>
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <select
@@ -726,32 +814,50 @@ export default function ReplenishmentPage() {
                 (sum, i) => sum + Number(i.requested_qty || 0),
                 0
               );
+              const trackingId = formatTrackingId(req.tracking_no);
+              const isSelected = selectedIds.includes(req.id);
 
               return (
                 <div
                   key={req.id}
-                  className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-3"
+                  className={`bg-slate-950/70 border rounded-xl p-4 space-y-3 transition ${
+                    isSelected ? "border-emerald-500/60" : "border-slate-800"
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-white text-sm">{req.store}</span>
-                        {req.status === "PENDING" ? (
-                          <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
-                            <Clock className="w-3 h-3" /> Pending
+                    <div className="flex items-start gap-3">
+                      {req.status === "PENDING" && (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOne(req.id)}
+                          className="mt-1 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-0 cursor-pointer"
+                        />
+                      )}
+
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[11px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-2 py-0.5 rounded">
+                            {trackingId}
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
-                            <CheckCircle2 className="w-3 h-3" /> Completed
-                          </span>
-                        )}
+                          <span className="font-bold text-white text-sm">{req.store}</span>
+                          {req.status === "PENDING" ? (
+                            <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                              <Clock className="w-3 h-3" /> Pending
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" /> Completed
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400 font-mono">
+                          {new Date(req.created_at).toLocaleString("en-PH")} •{" "}
+                          {req.replenishment_request_items?.length || 0} items ({totalPcs} pcs)
+                          {req.requested_by ? ` • By: ${req.requested_by}` : ""}
+                          {req.notes ? ` • "${req.notes}"` : ""}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-400 font-mono">
-                        {new Date(req.created_at).toLocaleString("en-PH")} •{" "}
-                        {req.replenishment_request_items?.length || 0} items ({totalPcs} pcs)
-                        {req.requested_by ? ` • By: ${req.requested_by}` : ""}
-                        {req.notes ? ` • "${req.notes}"` : ""}
-                      </p>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -767,7 +873,7 @@ export default function ReplenishmentPage() {
                       {req.status === "PENDING" && (
                         <button
                           type="button"
-                          disabled={processingId === req.id}
+                          disabled={processingId === req.id || bulkCompleting}
                           onClick={() => handleMarkDelivered(req)}
                           className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-slate-950 font-black px-3 py-1.5 rounded-lg text-[11px] cursor-pointer"
                         >
