@@ -937,65 +937,71 @@ export default function AdminDashboardPage() {
         </div>
       </section>
 
-      {/* Control Navigation & Filter Bar */}
-      <section className="bg-slate-900/90 backdrop-blur-md border-2 border-slate-800 rounded-3xl p-3 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center sticky top-2 sm:top-4 z-30 shadow-2xl">
-        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 flex-1">
+      {/* Compact Single-Row Control Navigation & Filter Bar */}
+      <section className="bg-slate-900/90 backdrop-blur-md border-2 border-slate-800 rounded-2xl p-2 flex flex-col xl:flex-row gap-2 items-stretch xl:items-center justify-between sticky top-2 sm:top-4 z-30 shadow-2xl">
+        <div className="flex items-center gap-1.5 overflow-x-auto shrink-0">
           <button
             onClick={() => setActiveTab("products")}
-            className={`py-2.5 px-4 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center space-x-2 border ${
+            className={`py-2 px-3 rounded-xl text-[11px] font-black uppercase tracking-wide whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${
               activeTab === "products"
-                ? "bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-lg shadow-indigo-600/20 border-indigo-400/60"
+                ? "bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-md shadow-indigo-600/20 border-indigo-400/60"
                 : "bg-slate-950/60 text-slate-400 hover:text-white border-slate-800 hover:bg-slate-800/60"
             }`}
           >
-            <Package className="h-4 w-4 shrink-0" />
-            <span>Products Catalog (CRUD)</span>
+            <Package className="h-3.5 w-3.5 shrink-0" />
+            <span>Products</span>
           </button>
 
           <button
             onClick={() => setActiveTab("inventory")}
-            className={`py-2.5 px-4 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center space-x-2 border ${
+            className={`py-2 px-3 rounded-xl text-[11px] font-black uppercase tracking-wide whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${
               activeTab === "inventory"
-                ? "bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-lg shadow-amber-500/20 border-amber-400/60 font-extrabold"
+                ? "bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-md shadow-amber-500/20 border-amber-400/60"
                 : "bg-slate-950/60 text-slate-400 hover:text-white border-slate-800 hover:bg-slate-800/60"
             }`}
           >
-            <SlidersHorizontal className="h-4 w-4 shrink-0" />
-            <span>Live Stock Adjuster</span>
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <span>Live Stock</span>
           </button>
 
           <button
             onClick={() => setActiveTab("history")}
-            className={`py-2.5 px-4 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center space-x-2 border ${
+            className={`py-2 px-3 rounded-xl text-[11px] font-black uppercase tracking-wide whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${
               activeTab === "history"
-                ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-600/20 border-emerald-400/60 font-extrabold"
+                ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-600/20 border-emerald-400/60"
                 : "bg-slate-950/60 text-slate-400 hover:text-white border-slate-800 hover:bg-slate-800/60"
             }`}
           >
-            <History className="h-4 w-4 shrink-0" />
-            <span>Stock History Audit Log</span>
+            <History className="h-3.5 w-3.5 shrink-0" />
+            <span>Stock History</span>
           </button>
 
           <button
             onClick={() => setActiveTab("replenishment")}
-            className={`py-2.5 px-4 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center space-x-2 border ${
+            className={`py-2 px-3 rounded-xl text-[11px] font-black uppercase tracking-wide whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${
               activeTab === "replenishment"
-                ? "bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-lg shadow-sky-600/20 border-sky-400/60 font-extrabold"
+                ? "bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-md shadow-sky-600/20 border-sky-400/60"
                 : "bg-slate-950/60 text-slate-400 hover:text-white border-slate-800 hover:bg-slate-800/60"
             }`}
           >
-            <ClipboardList className="h-4 w-4 shrink-0" />
-            <span>Replenishment Requests</span>
+            <ClipboardList className="h-3.5 w-3.5 shrink-0" />
+            <span>Replenishment</span>
           </button>
         </div>
 
         {activeTab !== "replenishment" && (
-          <div className="flex flex-col sm:flex-row gap-2.5 w-full lg:w-auto">
-            <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2.5 flex items-center space-x-2 w-full lg:w-72">
-              <Search className="h-4 w-4 text-slate-500 shrink-0" />
+          <div className="flex items-center gap-2 w-full xl:w-auto">
+            <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 flex items-center gap-2 flex-1 xl:w-60">
+              <Search className="h-3.5 w-3.5 text-slate-500 shrink-0" />
               <input
                 type="text"
-                placeholder={activeTab === "products" ? "Search product, style, SKU..." : activeTab === "inventory" ? "Search store, style, SKU..." : "Search audit history logs..."}
+                placeholder={
+                  activeTab === "products"
+                    ? "Search product, style, SKU..."
+                    : activeTab === "inventory"
+                    ? "Search store, style, SKU..."
+                    : "Search audit history..."
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
@@ -1003,7 +1009,7 @@ export default function AdminDashboardPage() {
             </div>
 
             {(activeTab === "products" || activeTab === "inventory") && (
-              <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2 flex items-center w-full lg:w-64">
+              <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 flex items-center w-48 shrink-0">
                 <select
                   value={selectedStore}
                   onChange={(e) => setSelectedStore(e.target.value)}
