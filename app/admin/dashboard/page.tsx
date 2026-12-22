@@ -93,6 +93,7 @@ interface RequestItem {
   size: string | null;
   color: string | null;
   price_status?: string | null;
+  price?: number | null;
   requested_qty: number;
 }
 
@@ -332,6 +333,26 @@ export default function AdminDashboardPage() {
     return inventoryList.reduce((acc, curr) => acc + (Number(curr.current_stock) || 0), 0);
   }, [inventoryList]);
 
+  // Helper to resolve price (prefers saved request item price, falls back to products catalog)
+  const resolveItemPrice = useCallback(
+    (item: RequestItem): number => {
+      if (item.price !== null && item.price !== undefined && Number(item.price) > 0) {
+        return Number(item.price);
+      }
+      const matchedProd = products.find(
+        (p) =>
+          (item.style_code &&
+            String(p.style_code || "").trim().toLowerCase() ===
+              String(item.style_code).trim().toLowerCase()) ||
+          (item.sku &&
+            String(p.sku || "").trim().toLowerCase() ===
+              String(item.sku).trim().toLowerCase())
+      );
+      return Number(matchedProd?.price) || 0;
+    },
+    [products]
+  );
+
   // --- REPLENISHMENT HANDLERS ---
   const handleApproveRequest = async (req: ReplenishmentRequest) => {
     const trackingId = formatTrackingId(req.tracking_no);
@@ -393,6 +414,10 @@ export default function AdminDashboardPage() {
     const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
     const items = req.replenishment_request_items || [];
     const totalPcs = items.reduce((sum, i) => sum + Number(i.requested_qty || 0), 0);
+    const totalAmount = items.reduce(
+      (sum, i) => sum + resolveItemPrice(i) * Number(i.requested_qty || 0),
+      0
+    );
     const createdDate = new Date(req.created_at).toLocaleString("en-PH");
     const trackingId = formatTrackingId(req.tracking_no);
 
@@ -420,6 +445,7 @@ export default function AdminDashboardPage() {
         "Product Name",
         "Size",
         "Color",
+        "Price",
         "Qty",
         "Warehouse Quantity",
         "Packing Quantity",
@@ -427,6 +453,7 @@ export default function AdminDashboardPage() {
       body: items.map((item, idx) => {
         const baseName = item.description || item.style_code;
         const priceTag = item.price_status ? ` [${item.price_status}]` : "";
+        const unitPrice = resolveItemPrice(item);
         return [
           idx + 1,
           item.style_code,
@@ -434,21 +461,44 @@ export default function AdminDashboardPage() {
           `${baseName}${priceTag}`,
           item.size || "-",
           item.color || "-",
+          unitPrice > 0
+            ? `PHP ${unitPrice.toLocaleString("en-PH", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}`
+            : "-",
           item.requested_qty,
           "", // blank for manual write-in
           "", // blank for manual write-in
         ];
       }),
-      foot: [["", "", "", "", "", "TOTAL", totalPcs, "", ""]],
+      foot: [[
+        "",
+        "",
+        "",
+        "",
+        "",
+        "TOTAL",
+        totalAmount > 0
+          ? `PHP ${totalAmount.toLocaleString("en-PH", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}`
+          : "-",
+        totalPcs,
+        "",
+        "",
+      ]],
       theme: "grid",
       headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: "bold" },
       footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: "bold" },
       styles: { fontSize: 8.5, cellPadding: 3, minCellHeight: 9 },
       columnStyles: {
         0: { halign: "center", cellWidth: 10 },
-        6: { halign: "right", cellWidth: 18 },
-        7: { halign: "center", cellWidth: 36 },
-        8: { halign: "center", cellWidth: 36 },
+        6: { halign: "right", cellWidth: 28 },
+        7: { halign: "right", cellWidth: 16 },
+        8: { halign: "center", cellWidth: 32 },
+        9: { halign: "center", cellWidth: 32 },
       },
     });
 
@@ -1323,33 +1373,45 @@ export default function AdminDashboardPage() {
                                 <th className="py-2 px-3">Product Name</th>
                                 <th className="py-2 px-3">Size</th>
                                 <th className="py-2 px-3">Color</th>
+                                <th className="py-2 px-3 text-right">Price</th>
                                 <th className="py-2 px-3 text-right">Qty</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-800/60">
-                              {items.map((item) => (
-                                <tr key={item.id} className="hover:bg-slate-900/50">
-                                  <td className="py-2 px-3 font-mono font-bold text-emerald-400">{item.style_code}</td>
-                                  <td className="py-2 px-3 font-mono text-blue-400">{item.sku || "-"}</td>
-                                  <td className="py-2 px-3 text-slate-200">
-                                    <div>{item.description || item.style_code}</div>
-                                    {item.price_status && (
-                                      <span
-                                        className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                          item.price_status.toLowerCase().includes("markdown")
-                                            ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
-                                            : "bg-slate-800 text-slate-300 border-slate-700"
-                                        }`}
-                                      >
-                                        {item.price_status}
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="py-2 px-3 font-mono text-slate-300">{item.size || "-"}</td>
-                                  <td className="py-2 px-3 text-slate-300">{item.color || "-"}</td>
-                                  <td className="py-2 px-3 text-right font-mono font-black text-white">{item.requested_qty} pcs</td>
-                                </tr>
-                              ))}
+                              {items.map((item) => {
+                                const unitPrice = resolveItemPrice(item);
+                                return (
+                                  <tr key={item.id} className="hover:bg-slate-900/50">
+                                    <td className="py-2 px-3 font-mono font-bold text-emerald-400">{item.style_code}</td>
+                                    <td className="py-2 px-3 font-mono text-blue-400">{item.sku || "-"}</td>
+                                    <td className="py-2 px-3 text-slate-200">
+                                      <div>{item.description || item.style_code}</div>
+                                      {item.price_status && (
+                                        <span
+                                          className={`inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                            item.price_status.toLowerCase().includes("markdown")
+                                              ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                                              : "bg-slate-800 text-slate-300 border-slate-700"
+                                          }`}
+                                        >
+                                          {item.price_status}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 font-mono text-slate-300">{item.size || "-"}</td>
+                                    <td className="py-2 px-3 text-slate-300">{item.color || "-"}</td>
+                                    <td className="py-2 px-3 text-right font-mono text-emerald-300">
+                                      {unitPrice > 0
+                                        ? `₱${unitPrice.toLocaleString("en-PH", {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2,
+                                          })}`
+                                        : "-"}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono font-black text-white">{item.requested_qty} pcs</td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
