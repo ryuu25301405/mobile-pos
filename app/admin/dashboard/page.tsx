@@ -192,7 +192,7 @@ export default function AdminDashboardPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. Fetch Products with chunking loop to bypass the 1,000 limit
+      // 1. Fetch Products with deterministic ordering (id tie-breaker) so no rows are skipped across pages
       let allProducts: any[] = [];
       let page = 0;
       let fetchMoreProducts = true;
@@ -203,6 +203,7 @@ export default function AdminDashboardPage() {
           .from("products")
           .select("*")
           .order("style_name", { ascending: true })
+          .order("id", { ascending: true })
           .range(page * pageSize, (page + 1) * pageSize - 1);
 
         if (prodError) throw prodError;
@@ -226,7 +227,7 @@ export default function AdminDashboardPage() {
         if (p.sku) productMap.set(String(p.sku).trim(), p.style_name);
       });
 
-      // 2. Fetch Store Inventory with chunking loop
+      // 2. Fetch Store Inventory with deterministic ordering (id tie-breaker)
       let allInventory: any[] = [];
       let invPage = 0;
       let fetchMoreInv = true;
@@ -235,6 +236,7 @@ export default function AdminDashboardPage() {
         let invQuery = supabase
           .from("store_inventory")
           .select("*")
+          .order("id", { ascending: true })
           .range(invPage * pageSize, (invPage + 1) * pageSize - 1);
 
         if (selectedStore !== "All Stores") {
@@ -332,6 +334,19 @@ export default function AdminDashboardPage() {
   const totalStockUnits = useMemo(() => {
     return inventoryList.reduce((acc, curr) => acc + (Number(curr.current_stock) || 0), 0);
   }, [inventoryList]);
+
+  // Build fast lookup sets for products available in the selected store
+  const storeAvailableKeys = useMemo(() => {
+    const skus = new Set<string>();
+    const styleCodes = new Set<string>();
+    if (selectedStore !== "All Stores") {
+      inventoryList.forEach((inv) => {
+        if (inv.sku) skus.add(String(inv.sku).trim().toLowerCase());
+        if (inv.style_code) styleCodes.add(String(inv.style_code).trim().toLowerCase());
+      });
+    }
+    return { skus, styleCodes };
+  }, [inventoryList, selectedStore]);
 
   // Helper to resolve price (prefers saved request item price, falls back to products catalog)
   const resolveItemPrice = useCallback(
@@ -747,28 +762,45 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Filtered Products
+  // Filtered Products (supports store filter + trimmed search including description)
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.toLowerCase();
-    return products.filter(
-      (p) =>
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      if (selectedStore !== "All Stores") {
+        const skuKey = String(p.sku || "").trim().toLowerCase();
+        const styleKey = String(p.style_code || "").trim().toLowerCase();
+        const inStore =
+          (skuKey && storeAvailableKeys.skus.has(skuKey)) ||
+          (styleKey && storeAvailableKeys.styleCodes.has(styleKey));
+        if (!inStore) return false;
+      }
+
+      if (!q) return true;
+
+      return (
         String(p.style_name || "").toLowerCase().includes(q) ||
         String(p.style_code || "").toLowerCase().includes(q) ||
         String(p.sku || "").toLowerCase().includes(q) ||
+        String(p.description || "").toLowerCase().includes(q) ||
         String(p.category || "").toLowerCase().includes(q) ||
         String(p.department || "").toLowerCase().includes(q) ||
         String(p.color || "").toLowerCase().includes(q)
-    );
-  }, [products, searchQuery]);
+      );
+    });
+  }, [products, searchQuery, selectedStore, storeAvailableKeys]);
 
   const totalProdPages = Math.ceil(filteredProducts.length / prodItemsPerPage) || 1;
   const prodStartIndex = (currentProdPage - 1) * prodItemsPerPage;
   const prodEndIndex = Math.min(prodStartIndex + prodItemsPerPage, filteredProducts.length);
-  const paginatedProducts = useMemo(() => filteredProducts.slice(prodStartIndex, prodEndIndex), [filteredProducts, prodStartIndex, prodEndIndex]);
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice(prodStartIndex, prodEndIndex),
+    [filteredProducts, prodStartIndex, prodEndIndex]
+  );
 
   // Filtered Inventory
   const filteredInventory = useMemo(() => {
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return inventoryList;
     return inventoryList.filter(
       (i) =>
         String(i.style_name || "").toLowerCase().includes(q) ||
@@ -781,11 +813,15 @@ export default function AdminDashboardPage() {
   const totalInvPages = Math.ceil(filteredInventory.length / invItemsPerPage) || 1;
   const invStartIndex = (currentInvPage - 1) * invItemsPerPage;
   const invEndIndex = Math.min(invStartIndex + invItemsPerPage, filteredInventory.length);
-  const paginatedInventory = useMemo(() => filteredInventory.slice(invStartIndex, invEndIndex), [filteredInventory, invStartIndex, invEndIndex]);
+  const paginatedInventory = useMemo(
+    () => filteredInventory.slice(invStartIndex, invEndIndex),
+    [filteredInventory, invStartIndex, invEndIndex]
+  );
 
   // Filtered History
   const filteredHistory = useMemo(() => {
-    const q = searchQuery.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return stockHistoryList;
     return stockHistoryList.filter(
       (h) =>
         String(h.style_name || "").toLowerCase().includes(q) ||
@@ -799,7 +835,10 @@ export default function AdminDashboardPage() {
   const totalHistPages = Math.ceil(filteredHistory.length / histItemsPerPage) || 1;
   const histStartIndex = (currentHistPage - 1) * histItemsPerPage;
   const histEndIndex = Math.min(histStartIndex + histItemsPerPage, filteredHistory.length);
-  const paginatedHistory = useMemo(() => filteredHistory.slice(histStartIndex, histEndIndex), [filteredHistory, histStartIndex, histEndIndex]);
+  const paginatedHistory = useMemo(
+    () => filteredHistory.slice(histStartIndex, histEndIndex),
+    [filteredHistory, histStartIndex, histEndIndex]
+  );
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-3 sm:p-6 max-w-[1600px] mx-auto antialiased space-y-5 sm:space-y-6 selection:bg-indigo-500 selection:text-white">
@@ -963,7 +1002,7 @@ export default function AdminDashboardPage() {
               />
             </div>
 
-            {activeTab === "inventory" && (
+            {(activeTab === "products" || activeTab === "inventory") && (
               <div className="bg-slate-950 border-2 border-slate-800 rounded-2xl px-3.5 py-2 flex items-center w-full lg:w-64">
                 <select
                   value={selectedStore}
