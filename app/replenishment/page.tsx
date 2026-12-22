@@ -34,6 +34,7 @@ const STORES = [
 ];
 
 const PRICE_STATUS_OPTIONS = ["Regular Price", "Markdown"] as const;
+const DRAFT_STORAGE_KEY = "replenishment_form_draft_v1";
 
 interface StoreInventoryItem {
   id: string;
@@ -45,6 +46,7 @@ interface StoreInventoryItem {
   description?: string;
   size?: string;
   color?: string;
+  price?: number;
 }
 
 interface DraftLineItem {
@@ -54,8 +56,19 @@ interface DraftLineItem {
   size: string;
   color: string;
   price_status: string;
+  price: number;
   current_stock: number;
   requested_qty: number;
+}
+
+interface SavedDraft {
+  editingRequestId: string | null;
+  editingTrackingId: string | null;
+  selectedStore: string;
+  requestedBy: string;
+  notes: string;
+  draftItems: DraftLineItem[];
+  savedAt: string;
 }
 
 interface RequestItem {
@@ -67,6 +80,7 @@ interface RequestItem {
   size: string | null;
   color: string | null;
   price_status?: string | null;
+  price?: number | null;
   requested_qty: number;
 }
 
@@ -86,6 +100,13 @@ const formatTrackingId = (trackingNo: number | null | undefined) => {
   return `RPL-${String(trackingNo).padStart(4, "0")}`;
 };
 
+const cleanNumericPrice = (val: any): number => {
+  if (val === null || val === undefined || val === "") return 0;
+  if (typeof val === "number") return isNaN(val) ? 0 : val;
+  const num = parseFloat(String(val).replace(/[^\d.]/g, ""));
+  return isNaN(num) ? 0 : num;
+};
+
 export default function ReplenishmentFormPage() {
   const [inventory, setInventory] = useState<StoreInventoryItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -101,10 +122,15 @@ export default function ReplenishmentFormPage() {
   const [itemSize, setItemSize] = useState<string>("");
   const [itemColor, setItemColor] = useState<string>("");
   const [itemPriceStatus, setItemPriceStatus] = useState<string>("Regular Price");
+  const [itemPrice, setItemPrice] = useState<string>("");
   const [itemQty, setItemQty] = useState<number>(10);
   const [draftItems, setDraftItems] = useState<DraftLineItem[]>([]);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [lastSubmittedMsg, setLastSubmittedMsg] = useState<string | null>(null);
+
+  // Draft Recovery States
+  const [recoverableDraft, setRecoverableDraft] = useState<SavedDraft | null>(null);
+  const [draftHydrated, setDraftHydrated] = useState<boolean>(false);
 
   // History States
   const [history, setHistory] = useState<ReplenishmentRequest[]>([]);
@@ -208,6 +234,13 @@ export default function ReplenishmentFormPage() {
           matched.style_name ||
           row.style_code;
 
+        const resolvedPrice =
+          cleanNumericPrice(row.price) ||
+          cleanNumericPrice(
+            matched.price || matched.unit_price || matched.srp || matched.amount
+          ) ||
+          0;
+
         return {
           id: String(row.id),
           store: String(row.store || "").trim(),
@@ -218,6 +251,7 @@ export default function ReplenishmentFormPage() {
           description: resolvedDesc,
           size: row.size || matched.size || "",
           color: row.color || matched.color || "",
+          price: resolvedPrice,
         };
       });
 
@@ -233,6 +267,77 @@ export default function ReplenishmentFormPage() {
     fetchInventory();
     fetchHistory();
   }, [fetchInventory, fetchHistory]);
+
+  // 1. Check localStorage for an interrupted draft on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SavedDraft;
+        const hasContent =
+          (parsed.draftItems && parsed.draftItems.length > 0) ||
+          !!parsed.requestedBy?.trim() ||
+          !!parsed.notes?.trim() ||
+          !!parsed.editingRequestId;
+        if (hasContent) {
+          setRecoverableDraft(parsed);
+        } else {
+          localStorage.removeItem(DRAFT_STORAGE_KEY);
+        }
+      }
+    } catch {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } finally {
+      setDraftHydrated(true);
+    }
+  }, []);
+
+  // 2. Auto-save draft whenever form data changes
+  useEffect(() => {
+    if (!draftHydrated || recoverableDraft) return;
+    const hasContent =
+      draftItems.length > 0 ||
+      requestedBy.trim().length > 0 ||
+      notes.trim().length > 0 ||
+      !!editingRequestId;
+
+    if (!hasContent) {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+      return;
+    }
+
+    const payload: SavedDraft = {
+      editingRequestId,
+      editingTrackingId,
+      selectedStore,
+      requestedBy,
+      notes,
+      draftItems,
+      savedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+  }, [
+    draftHydrated,
+    recoverableDraft,
+    editingRequestId,
+    editingTrackingId,
+    selectedStore,
+    requestedBy,
+    notes,
+    draftItems,
+  ]);
+
+  // 3. Warn before accidental tab close/refresh when there are unsaved items
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (draftItems.length > 0) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [draftItems.length]);
 
   const matchingProducts = useMemo(() => {
     const storeNorm = selectedStore.toLowerCase().trim();
@@ -270,13 +375,38 @@ export default function ReplenishmentFormPage() {
     setItemSize("");
     setItemColor("");
     setItemPriceStatus("Regular Price");
+    setItemPrice("");
     setItemQty(10);
     setDraftItems([]);
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+    setRecoverableDraft(null);
+  };
+
+  const handleRestoreDraft = () => {
+    if (!recoverableDraft) return;
+    setEditingRequestId(recoverableDraft.editingRequestId || null);
+    setEditingTrackingId(recoverableDraft.editingTrackingId || null);
+    setSelectedStore(recoverableDraft.selectedStore || STORES[2]);
+    setRequestedBy(recoverableDraft.requestedBy || "");
+    setNotes(recoverableDraft.notes || "");
+    setDraftItems(
+      (recoverableDraft.draftItems || []).map((item) => ({
+        ...item,
+        price: cleanNumericPrice(item.price),
+      }))
+    );
+    setRecoverableDraft(null);
+  };
+
+  const handleDiscardDraft = () => {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+    setRecoverableDraft(null);
   };
 
   const handleEditRequest = (req: ReplenishmentRequest) => {
     if (req.status === "APPROVED") return;
 
+    setRecoverableDraft(null);
     setEditingRequestId(req.id);
     setEditingTrackingId(formatTrackingId(req.tracking_no));
     setSelectedStore(req.store);
@@ -284,6 +414,7 @@ export default function ReplenishmentFormPage() {
     setNotes(req.notes || "");
     setSelectedProduct(null);
     setSearchQuery("");
+    setItemPrice("");
     setDraftItems(
       (req.replenishment_request_items || []).map((item) => ({
         style_code: item.style_code,
@@ -292,6 +423,7 @@ export default function ReplenishmentFormPage() {
         size: item.size || "",
         color: item.color || "",
         price_status: item.price_status || "Regular Price",
+        price: cleanNumericPrice(item.price),
         current_stock: 0,
         requested_qty: Number(item.requested_qty) || 1,
       }))
@@ -306,6 +438,7 @@ export default function ReplenishmentFormPage() {
     setItemSize(p.size && p.size !== "-" ? p.size : "");
     setItemColor(p.color && p.color !== "-" ? p.color : "");
     setItemPriceStatus("Regular Price");
+    setItemPrice(p.price && p.price > 0 ? String(p.price) : "");
   };
 
   const handleAddDraftItem = () => {
@@ -314,6 +447,8 @@ export default function ReplenishmentFormPage() {
     const cleanSize = itemSize.trim();
     const cleanColor = itemColor.trim();
     const cleanPriceStatus = itemPriceStatus || "Regular Price";
+    const numericPrice =
+      cleanNumericPrice(itemPrice) || cleanNumericPrice(selectedProduct.price);
 
     setDraftItems((prev) => {
       const existingIdx = prev.findIndex(
@@ -321,7 +456,8 @@ export default function ReplenishmentFormPage() {
           d.style_code.toLowerCase() === selectedProduct.style_code.toLowerCase() &&
           d.size.toLowerCase() === cleanSize.toLowerCase() &&
           d.color.toLowerCase() === cleanColor.toLowerCase() &&
-          d.price_status === cleanPriceStatus
+          d.price_status === cleanPriceStatus &&
+          Number(d.price) === numericPrice
       );
       if (existingIdx !== -1) {
         const updated = [...prev];
@@ -336,10 +472,14 @@ export default function ReplenishmentFormPage() {
         {
           style_code: selectedProduct.style_code,
           sku: selectedProduct.sku || "-",
-          description: selectedProduct.style_name || selectedProduct.description || selectedProduct.style_code,
+          description:
+            selectedProduct.style_name ||
+            selectedProduct.description ||
+            selectedProduct.style_code,
           size: cleanSize,
           color: cleanColor,
           price_status: cleanPriceStatus,
+          price: numericPrice,
           current_stock: selectedProduct.current_stock,
           requested_qty: itemQty,
         },
@@ -351,15 +491,17 @@ export default function ReplenishmentFormPage() {
     setItemSize("");
     setItemColor("");
     setItemPriceStatus("Regular Price");
+    setItemPrice("");
     setItemQty(10);
   };
 
   const handleUpdateDraftField = (
     index: number,
-    field: "size" | "color" | "price_status" | "requested_qty",
+    field: "size" | "color" | "price_status" | "requested_qty" | "price",
     value: string | number
   ) => {
     if (field === "requested_qty" && Number(value) <= 0) return;
+    if (field === "price" && Number(value) < 0) return;
     setDraftItems((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], [field]: value };
@@ -407,6 +549,7 @@ export default function ReplenishmentFormPage() {
           size: item.size || null,
           color: item.color || null,
           price_status: item.price_status || "Regular Price",
+          price: Number(item.price) || 0,
           requested_qty: item.requested_qty,
         }));
 
@@ -441,6 +584,7 @@ export default function ReplenishmentFormPage() {
           size: item.size || null,
           color: item.color || null,
           price_status: item.price_status || "Regular Price",
+          price: Number(item.price) || 0,
           requested_qty: item.requested_qty,
         }));
 
@@ -450,7 +594,9 @@ export default function ReplenishmentFormPage() {
 
         if (linesErr) throw linesErr;
 
-        setLastSubmittedMsg(`Request ${formatTrackingId(reqHeader.tracking_no)} submitted.`);
+        setLastSubmittedMsg(
+          `Request ${formatTrackingId(reqHeader.tracking_no)} submitted.`
+        );
         resetForm();
         await fetchHistory();
       }
@@ -463,6 +609,10 @@ export default function ReplenishmentFormPage() {
   };
 
   const totalDraftPcs = draftItems.reduce((sum, i) => sum + i.requested_qty, 0);
+  const totalDraftAmount = draftItems.reduce(
+    (sum, i) => sum + (Number(i.price) || 0) * i.requested_qty,
+    0
+  );
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 px-3 sm:px-5 py-4">
@@ -509,6 +659,47 @@ export default function ReplenishmentFormPage() {
           </div>
         )}
 
+        {/* RECOVERABLE DRAFT BANNER */}
+        {recoverableDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-lg px-3 py-2 text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">
+                Unsaved draft found
+                {recoverableDraft.editingTrackingId
+                  ? ` (${recoverableDraft.editingTrackingId})`
+                  : ""}{" "}
+                — <strong>{recoverableDraft.draftItems.length} item(s)</strong> for{" "}
+                <strong>{recoverableDraft.selectedStore}</strong>
+                <span className="text-amber-300/70 ml-1">
+                  (
+                  {new Date(recoverableDraft.savedAt).toLocaleTimeString("en-PH", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  )
+                </span>
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleRestoreDraft}
+                className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-1 rounded text-[10px] transition cursor-pointer"
+              >
+                Restore Draft
+              </button>
+              <button
+                type="button"
+                onClick={handleDiscardDraft}
+                className="bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold px-2 py-1 rounded text-[10px] transition cursor-pointer"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 2-COLUMN COMPACT GRID */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* LEFT: REQUEST FORM */}
@@ -520,30 +711,42 @@ export default function ReplenishmentFormPage() {
                 : "border-slate-800/80"
             }`}
           >
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
-              <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <Package
-                  className={`w-3.5 h-3.5 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     editingRequestId ? "text-amber-400" : "text-indigo-400"
                   }`}
                 />
-                <h2 className="text-[11px] font-bold text-white uppercase tracking-wider">
+                <h2 className="text-[11px] font-bold text-white uppercase tracking-wider truncate">
                   {editingRequestId ? `Edit ${editingTrackingId}` : "New Request"}
                 </h2>
                 {editingRequestId && (
                   <button
                     type="button"
                     onClick={resetForm}
-                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-300 hover:text-white bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 rounded cursor-pointer ml-1"
+                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-300 hover:text-white bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 rounded cursor-pointer ml-1 shrink-0"
                   >
                     <X className="w-2.5 h-2.5" />
                     <span>Cancel</span>
                   </button>
                 )}
               </div>
-              <span className="text-[10px] font-mono text-slate-400">
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">
                 {draftItems.length} item{draftItems.length === 1 ? "" : "s"} •{" "}
                 <span className="text-indigo-300 font-bold">{totalDraftPcs} pcs</span>
+                {totalDraftAmount > 0 && (
+                  <>
+                    {" "}•{" "}
+                    <span className="text-emerald-400 font-bold">
+                      ₱
+                      {totalDraftAmount.toLocaleString("en-PH", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                  </>
+                )}
               </span>
             </div>
 
@@ -670,17 +873,22 @@ export default function ReplenishmentFormPage() {
                                 {p.style_name || p.description}
                               </span>
                             </div>
-                            <span
-                              className={`shrink-0 font-bold ${
-                                p.current_stock <= 0
-                                  ? "text-rose-400"
-                                  : p.current_stock <= 5
-                                  ? "text-amber-400"
-                                  : "text-indigo-300"
-                              }`}
-                            >
-                              {p.current_stock}
-                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-slate-400">
+                                {p.price && p.price > 0 ? `₱${p.price.toFixed(2)}` : "-"}
+                              </span>
+                              <span
+                                className={`font-bold ${
+                                  p.current_stock <= 0
+                                    ? "text-rose-400"
+                                    : p.current_stock <= 5
+                                    ? "text-amber-400"
+                                    : "text-indigo-300"
+                                }`}
+                              >
+                                {p.current_stock}
+                              </span>
+                            </div>
                           </div>
                         ))
                       )}
@@ -694,10 +902,13 @@ export default function ReplenishmentFormPage() {
                           <strong>{selectedProduct.style_code}</strong> •{" "}
                           {selectedProduct.style_name || selectedProduct.description}
                         </span>
-                        <span className="shrink-0">Avail: {selectedProduct.current_stock}</span>
+                        <span className="shrink-0">
+                          ₱{(cleanNumericPrice(itemPrice) || selectedProduct.price || 0).toFixed(2)}{" "}
+                          • Avail: {selectedProduct.current_stock}
+                        </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                         <input
                           type="text"
                           placeholder="Size"
@@ -723,6 +934,15 @@ export default function ReplenishmentFormPage() {
                             </option>
                           ))}
                         </select>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Price (₱)"
+                          value={itemPrice}
+                          onChange={(e) => setItemPrice(e.target.value)}
+                          className="bg-slate-900 border border-slate-800 text-[10px] px-2 py-1 rounded-md text-emerald-300 font-mono focus:outline-none focus:border-indigo-500"
+                        />
                       </div>
                     </div>
                   )}
@@ -744,13 +964,20 @@ export default function ReplenishmentFormPage() {
                       className="flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-slate-900/50"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-emerald-400 font-mono font-bold text-[10px] shrink-0">
-                            {item.style_code}
-                          </span>
-                          <span className="text-[10px] text-slate-300 truncate">
-                            {item.description}
-                          </span>
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-emerald-400 font-mono font-bold text-[10px] shrink-0">
+                              {item.style_code}
+                            </span>
+                            <span className="text-[10px] text-slate-300 truncate">
+                              {item.description}
+                            </span>
+                          </div>
+                          {Number(item.price) > 0 && (
+                            <span className="text-[9px] font-mono text-emerald-400/90 shrink-0">
+                              ₱{(Number(item.price) * item.requested_qty).toFixed(2)}
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           <input
@@ -765,7 +992,7 @@ export default function ReplenishmentFormPage() {
                             placeholder="Color"
                             value={item.color}
                             onChange={(e) => handleUpdateDraftField(idx, "color", e.target.value)}
-                            className="w-20 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded text-[9px] text-slate-200 focus:outline-none focus:border-indigo-500"
+                            className="w-16 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded text-[9px] text-slate-200 focus:outline-none focus:border-indigo-500"
                           />
                           <select
                             value={item.price_status}
@@ -780,6 +1007,21 @@ export default function ReplenishmentFormPage() {
                               </option>
                             ))}
                           </select>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="₱"
+                            value={item.price || ""}
+                            onChange={(e) =>
+                              handleUpdateDraftField(
+                                idx,
+                                "price",
+                                e.target.value === "" ? 0 : Number(e.target.value)
+                              )
+                            }
+                            className="w-16 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded text-[9px] text-emerald-300 font-mono focus:outline-none focus:border-indigo-500"
+                          />
                         </div>
                       </div>
 
@@ -893,7 +1135,10 @@ export default function ReplenishmentFormPage() {
               <div className="divide-y divide-slate-800/60 max-h-[calc(100vh-150px)] overflow-y-auto">
                 {filteredHistory.map((req) => {
                   const items = req.replenishment_request_items || [];
-                  const totalPcs = items.reduce((sum, i) => sum + (Number(i.requested_qty) || 0), 0);
+                  const totalPcs = items.reduce(
+                    (sum, i) => sum + (Number(i.requested_qty) || 0),
+                    0
+                  );
                   const isExpanded = !!expandedReqIds[req.id];
                   const isApproved = req.status === "APPROVED";
                   const isBeingEdited = editingRequestId === req.id;
@@ -909,7 +1154,10 @@ export default function ReplenishmentFormPage() {
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedReqIds((prev) => ({ ...prev, [req.id]: !prev[req.id] }))
+                            setExpandedReqIds((prev) => ({
+                              ...prev,
+                              [req.id]: !prev[req.id],
+                            }))
                           }
                           className="flex items-start gap-2 text-left flex-1 min-w-0 cursor-pointer"
                         >
@@ -973,6 +1221,7 @@ export default function ReplenishmentFormPage() {
                                   <th className="py-1.5 px-2">Style / SKU</th>
                                   <th className="py-1.5 px-2">Product</th>
                                   <th className="py-1.5 px-2">Size / Color</th>
+                                  <th className="py-1.5 px-2 text-right">Price</th>
                                   <th className="py-1.5 px-2 text-right">Qty</th>
                                 </tr>
                               </thead>
@@ -1003,6 +1252,11 @@ export default function ReplenishmentFormPage() {
                                     </td>
                                     <td className="py-1.5 px-2 text-slate-300">
                                       {item.size || "-"} / {item.color || "-"}
+                                    </td>
+                                    <td className="py-1.5 px-2 text-right font-mono text-emerald-300">
+                                      {item.price && Number(item.price) > 0
+                                        ? `₱${Number(item.price).toFixed(2)}`
+                                        : "-"}
                                     </td>
                                     <td className="py-1.5 px-2 text-right font-mono font-bold text-white">
                                       {item.requested_qty}
